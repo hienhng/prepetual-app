@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useLanguage } from "@/lib/language-context";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useLocation, Link } from "wouter";
@@ -21,6 +22,19 @@ export default function SharePage() {
     queryKey: ["/api/share", id],
     enabled: !!id,
   });
+
+  const quizTitle = error ? undefined : quiz?.title;
+
+  useEffect(() => {
+    if (quizTitle === undefined) return;
+
+    const previousTitle = document.title;
+    document.title = `${quizTitle} - prepetual`;
+
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [quizTitle]);
 
   const handleStartQuiz = () => {
     if (quiz) {
