@@ -1,0 +1,118 @@
+.chat-composer {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .opening-create-chat::view-transition-group(root) {
+    animation: none;
+  }
+
+  .opening-create-chat::view-transition-old(root),
+  .opening-create-chat::view-transition-new(root) {
+    mix-blend-mode: normal;
+  }
+
+  .opening-create-chat::view-transition-new(root) {
+    animation: chat-workspace-reveal var(--chat-reveal-duration) var(--chat-reveal-easing) both;
+  }
+
+  .opening-create-chat::view-transition-old(root) {
+    animation: chat-landing-dim var(--chat-reveal-duration) var(--chat-reveal-easing) both;
+  }
+}
+
+@keyframes chat-workspace-reveal {
+  from { clip-path: var(--chat-prompt-clip); }
+  to { clip-path: inset(0px round 0px); }
+}
+
+@keyframes chat-landing-dim {
+  from { filter: brightness(1); }
+  to { filter: brightness(0.94); }
+}
+
+.chat-typing-blocks {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.chat-typing-blocks > span {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+.chat-generation-progress > [data-state] {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-turn:last-child .chat-sent-message,
+  .chat-turn:last-child .chat-assistant-reply,
+  .chat-generation-status {
+    animation: chat-appear 220ms ease-out both;
+  }
+
+  .chat-turn:last-child .chat-quiz-check {
+    animation: chat-check-appear 300ms cubic-bezier(0.2, 0.75, 0.3, 1.25) both;
+  }
+
+  .chat-typing-blocks > span {
+    animation: chat-typing-wave 1.2s ease-in-out infinite;
+  }
+
+  .chat-typing-blocks > span:nth-child(2) {
+    animation-delay: 120ms;
+  }
+
+  .chat-typing-blocks > span:nth-child(3) {
+    animation-delay: 240ms;
+  }
+
+  .chat-generation-progress > [data-state] {
+    transition: transform 500ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+
+  .chat-generation-progress > [data-state]::after {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(6rem, 30%);
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.72), transparent);
+    animation: chat-progress-shine 1.4s ease-in-out 3;
+    opacity: 0;
+    content: "";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-generation-progress > [data-state] {
+    transition: none;
+  }
+}
+
+@keyframes chat-appear {
+  from { opacity: 0.75; transform: translateY(0.25rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes chat-check-appear {
+  from { opacity: 0.5; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes chat-typing-wave {
+  0%, 55%, 100% { opacity: 0.55; transform: translateY(0); }
+  25% { opacity: 1; transform: translateY(-0.19rem); }
+}
+
+@keyframes chat-progress-shine {
+  0% { opacity: 0; transform: translateX(-140%); }
+  30%, 60% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(85%); }
+}

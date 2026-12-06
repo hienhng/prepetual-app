@@ -1,4 +1,4 @@
-import { MAX_QUIZ_QUESTION_COUNT, type DifficultyLevel } from "./schema.js";
+import { DEFAULT_QUIZ_QUESTION_COUNT, MAX_QUIZ_QUESTION_COUNT, MIN_QUIZ_QUESTION_COUNT, type DifficultyLevel } from "./schema.js";
 
 export interface PromptQuizSettings {
   questionCount: number;
@@ -13,8 +13,6 @@ interface PromptQuizSettingsCandidate {
   difficultySpecified?: unknown;
 }
 
-const DEFAULT_QUESTION_COUNT = 10;
-const MIN_QUESTION_COUNT = 3;
 const DEFAULT_DIFFICULTY: DifficultyLevel = "medium";
 
 const findExplicitQuestionCount = (prompt: string): number | null => {
@@ -66,6 +64,7 @@ const findExplicitDifficulty = (prompt: string): DifficultyLevel | null => {
 export function resolvePromptQuizSettings(
   prompt: string,
   candidate: PromptQuizSettingsCandidate = {},
+  defaults: Partial<Pick<PromptQuizSettings, "questionCount" | "difficulty">> = {},
 ): PromptQuizSettings {
   const explicitQuestionCount = findExplicitQuestionCount(prompt);
   const candidateQuestionCount = Number(candidate.questionCount);
@@ -76,9 +75,9 @@ export function resolvePromptQuizSettings(
       : null
   );
   const questionCountCapped = requestedQuestionCount !== null && requestedQuestionCount > MAX_QUIZ_QUESTION_COUNT;
-  const questionCount = requestedQuestionCount !== null && requestedQuestionCount >= MIN_QUESTION_COUNT
+  const questionCount = requestedQuestionCount !== null && requestedQuestionCount >= MIN_QUIZ_QUESTION_COUNT
     ? Math.min(requestedQuestionCount, MAX_QUIZ_QUESTION_COUNT)
-    : DEFAULT_QUESTION_COUNT;
+    : defaults.questionCount ?? DEFAULT_QUIZ_QUESTION_COUNT;
 
   const explicitDifficulty = findExplicitDifficulty(prompt);
   const candidateDifficulty = typeof candidate.difficulty === "string"
@@ -88,7 +87,7 @@ export function resolvePromptQuizSettings(
     candidate.difficultySpecified === true &&
     (candidateDifficulty === "easy" || candidateDifficulty === "medium" || candidateDifficulty === "hard")
       ? candidateDifficulty as DifficultyLevel
-      : DEFAULT_DIFFICULTY
+      : defaults.difficulty ?? DEFAULT_DIFFICULTY
   );
 
   return {

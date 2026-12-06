@@ -29,6 +29,7 @@ import { VerificationPrompt } from "@/components/verification-prompt";
 import { Footer } from "@/components/footer";
 import { GoogleOneTap } from "@/components/google-one-tap";
 import { LanguageProvider, useLanguage } from "@/lib/language-context";
+import CreateChat from "@/pages/create-chat";
 
 const OnboardingPage = lazy(() => import("@/pages/onboarding"));
 const Home = lazy(() => import("@/pages/home"));
@@ -97,6 +98,7 @@ function AuthenticatedRouter() {
       <Route path="/" component={Home} />
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/create" component={Create} />
+      <Route path="/chat/:id" component={CreateChat} />
       <Route path="/feed" component={Feed} />
       <Route path="/verify-email" component={VerifyEmailPage} />
       <Route path="/reset-password" component={ResetPasswordPage} />
@@ -157,6 +159,7 @@ function PublicRouter() {
       {/* Protected pages - redirect to home with login prompt */}
       <Route path="/dashboard">{() => <ProtectedRoute component={Dashboard} />}</Route>
       <Route path="/create">{() => <ProtectedRoute component={Create} />}</Route>
+      <Route path="/chat/:id">{() => <ProtectedRoute component={CreateChat} />}</Route>
       <Route path="/feed">{() => <ProtectedRoute component={Feed} />}</Route>
       <Route path="/generate">{() => <ProtectedRoute component={Generate} />}</Route>
       <Route path="/history">{() => <ProtectedRoute component={HistoryPage} />}</Route>
@@ -276,7 +279,6 @@ function AuthenticatedHeader() {
   const [location] = useLocation();
   const { t } = useLanguage();
   const [menuOpen, setMenuOpen] = React.useState(false);
-
   const getPageTitle = () => {
     switch (location) {
       case "/": return t("routeTitles.home");
@@ -302,9 +304,9 @@ function AuthenticatedHeader() {
 
   return (
     <header className="sticky top-0 z-40 flex md:hidden h-14 items-center gap-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 px-4">
-      <div className="flex-1">
-        <h1 className="text-lg font-semibold">{getPageTitle()}</h1>
-      </div>
+      <h1 className="flex min-w-0 flex-1 items-center gap-2 text-lg font-semibold">
+        <span className="truncate">{getPageTitle()}</span>
+      </h1>
       <div className="flex items-center gap-2">
         <LanguageToggle />
         <ThemeToggle />
@@ -370,7 +372,8 @@ function AuthenticatedLayout() {
   const { user } = useAuth();
   const [location, setLocation] = useLocation();
   const showFooter = location === "/about" || location === "/terms" || location === "/privacy" || location === "/contact";
-  const hideSidebar = location === "/quiz" || location === "/quiz-results" || location === "/revision-summary" || location === "/onboarding" || location === "/study";
+  const isCreateChat = location.startsWith("/chat/");
+  const hideSidebar = isCreateChat || location === "/quiz" || location === "/quiz-results" || location === "/revision-summary" || location === "/onboarding" || location === "/study";
 
   // Redirect to onboarding if not completed
   useEffect(() => {
@@ -387,7 +390,7 @@ function AuthenticatedLayout() {
   if (hideSidebar) {
     return (
       <>
-        <div className="min-h-screen w-full">
+        <div className={isCreateChat ? "w-full" : "min-h-screen w-full"}>
           <main className="flex-1">
             <AuthenticatedRouter />
           </main>

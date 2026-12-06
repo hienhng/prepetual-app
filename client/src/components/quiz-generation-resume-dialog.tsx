@@ -2,8 +2,8 @@ import { useLanguage } from "@/lib/language-context";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-
-export type PausedGeneration = { id: string; generated: number; requested: number };
+import { resumeQuizGeneration, type PausedGeneration } from "@/lib/quiz-generation-stream";
+export type { PausedGeneration } from "@/lib/quiz-generation-stream";
 
 export function QuizGenerationResumeDialog({ draft, blocked, onDraft, onComplete }: {
   draft: PausedGeneration | null;
@@ -22,16 +22,14 @@ export function QuizGenerationResumeDialog({ draft, blocked, onDraft, onComplete
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`/api/quiz-generation-drafts/${draft.id}/resume`, { method: "POST", credentials: "include" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(t('quizGeneration.resumeError'));
+      const result = await resumeQuizGeneration(draft.id).catch(() => {
+        throw new Error(t("quizGeneration.resumeError"));
+      });
       if (result.type === "complete") {
         await onComplete(result.quiz);
         setOpen(false);
-      } else if (result.type === "paused") {
-        onDraft(result.draft);
       } else {
-        throw new Error(t('quizGeneration.stoppedError'));
+        onDraft(result.draft);
       }
     } catch (error) {
       setError(error instanceof Error ? error.message : t('quizGeneration.resumeError'));

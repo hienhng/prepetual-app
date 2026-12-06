@@ -463,11 +463,11 @@ export function AppSidebar() {
 
       </SidebarContent>
 
-      <SidebarFooter className={`space-y-2 overflow-hidden ${isCollapsed ? 'p-1' : 'p-3'}`}>
+      <SidebarFooter className={`space-y-1 overflow-hidden ${isCollapsed ? 'p-1' : 'p-3'}`}>
         <div className={`flex items-center gap-2 w-full ${isCollapsed ? 'flex-col' : 'justify-between'}`}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className={`gap-2 min-w-0 ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'justify-start px-2 flex-1'}`} data-testid="sidebar-user-menu">
+              <Button variant="ghost" className={`gap-2 min-w-0 ${isCollapsed ? 'justify-center w-10 h-6 p-0' : 'justify-start px-1 flex-1'}`} data-testid="sidebar-user-menu">
                 <Avatar className="h-8 w-8 flex-shrink-0">
                   <AvatarImage src={user?.profileImageUrl || undefined} alt={user?.username || "User"} className="object-cover" />
                   <AvatarFallback>{getInitials()}</AvatarFallback>
@@ -477,7 +477,6 @@ export function AppSidebar() {
                     <p className="text-sm font-medium truncate">
                       {user?.username || t("common.user")}
                     </p>
-                    <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
                   </div>
                 )}
               </Button>

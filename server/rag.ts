@@ -90,7 +90,7 @@ function validateEmbedding(vector: number[], label: string): number[] {
   return vector;
 }
 
-async function createEmbeddings(inputs: string[]): Promise<{ vectors: number[][]; model: string }> {
+async function createEmbeddings(inputs: string[], signal?: AbortSignal): Promise<{ vectors: number[][]; model: string }> {
   if (inputs.length === 0) return { vectors: [], model: getEmbeddingConfig().model };
   const { client, model } = getEmbeddingClient();
   const vectors: number[][] = [];
@@ -98,20 +98,18 @@ async function createEmbeddings(inputs: string[]): Promise<{ vectors: number[][]
   for (let start = 0; start < inputs.length; start += EMBEDDING_BATCH_SIZE) {
     const batch = inputs.slice(start, start + EMBEDDING_BATCH_SIZE);
     const response = await pRetry(
-      () => client.embeddings.create(
-        {
-          model,
-          input: batch,
-          encoding_format: "float",
-          dimensions: RAG_EMBEDDING_DIMENSIONS,
-        },
-        {
-          signal: AbortSignal.timeout(QUIZ_MODEL_REQUEST_TIMEOUT_MS),
-          timeout: QUIZ_MODEL_REQUEST_TIMEOUT_MS,
-          maxRetries: 0,
-        },
-      ),
-      { retries: 3, minTimeout: 1_000, maxTimeout: 8_000, factor: 2 },
+      () => {
+        const requestTimeout = AbortSignal.timeout(QUIZ_MODEL_REQUEST_TIMEOUT_MS);
+        return client.embeddings.create(
+          { model, input: batch, encoding_format: "float", dimensions: RAG_EMBEDDING_DIMENSIONS },
+          {
+            signal: signal ? AbortSignal.any([signal, requestTimeout]) : requestTimeout,
+            timeout: QUIZ_MODEL_REQUEST_TIMEOUT_MS,
+            maxRetries: 0,
+          },
+        );
+      },
+      { retries: 3, minTimeout: 1_000, maxTimeout: 8_000, factor: 2, signal },
     );
 
     const ordered = [...response.data].sort((a, b) => a.index - b.index);
@@ -129,7 +127,10 @@ export async function indexRagSource(params: {
   text: string;
   sourceId?: string;
   chunkIds?: string[];
+  reuseExisting?: boolean;
+  signal?: AbortSignal;
 }): Promise<IndexedRagSource> {
+  params.signal?.throwIfAborted();
   const chunks = chunkSourceText(params.text);
   if (chunks.length === 0 || chunks.reduce((sum, chunk) => sum + chunk.content.length, 0) < 50) {
     throw new Error("The source does not contain enough extractable text for dense retrieval.");
@@ -137,6 +138,19 @@ export async function indexRagSource(params: {
 
   const contentHash = createHash("sha256").update(params.text).digest("hex");
   const model = getEmbeddingConfig().model;
+  // Quiz generation owns its source ID and can delete it on failure or quiz deletion.
+  // Chat can reuse its own index across turns and concurrent requests for the same text.
+  const reuseExisting = params.reuseExisting && !params.sourceId && !params.chunkIds;
+  const sourceId = reuseExisting
+    ? `chat-${createHash("sha256").update(JSON.stringify([params.userId, model, RAG_EMBEDDING_DIMENSIONS, contentHash, chunks])).digest("hex")}`
+    : params.sourceId || randomUUID();
+  const indexed = { sourceId, chunks, documentMap: buildDocumentMap(chunks), embeddingModel: model };
+  if (reuseExisting) {
+    const [existing] = await db.select({ id: ragSources.id }).from(ragSources)
+      .where(and(eq(ragSources.id, sourceId), eq(ragSources.userId, params.userId))).limit(1);
+    if (existing) return indexed;
+  }
+
   const [cached] = await db.select({ id: ragSources.id }).from(ragSources).where(and(
     eq(ragSources.userId, params.userId),
     eq(ragSources.contentHash, contentHash),
@@ -153,21 +167,25 @@ export async function indexRagSource(params: {
   const cacheHit = cachedChunks.length === chunks.length &&
     cachedChunks.every((chunk, i) => chunk.content === chunks[i].content);
   const vectors = cacheHit ? cachedChunks.map((chunk) => chunk.embedding) :
-    (await createEmbeddings(chunks.map((chunk) => chunk.content))).vectors;
+    (await createEmbeddings(chunks.map((chunk) => chunk.content), params.signal)).vectors;
   console.info("[RAG INDEX]", { cacheHit, chunks: chunks.length });
   if (params.chunkIds && params.chunkIds.length !== chunks.length) {
     throw new Error("Prepared source chunk count changed before indexing.");
   }
 
-  const sourceId = await db.transaction(async (transaction) => {
-    const [source] = await transaction.insert(ragSources).values({
-      id: params.sourceId || randomUUID(),
+  params.signal?.throwIfAborted();
+  await db.transaction(async (transaction) => {
+    const insert = transaction.insert(ragSources).values({
+      id: sourceId,
       userId: params.userId,
       contentHash,
       embeddingModel: model,
       embeddingDimensions: RAG_EMBEDDING_DIMENSIONS,
       chunkCount: chunks.length,
-    }).returning({ id: ragSources.id });
+    });
+    const [source] = await (reuseExisting ? insert.onConflictDoNothing({ target: ragSources.id }) : insert)
+      .returning({ id: ragSources.id });
+    if (!source) return;
 
     const rows = chunks.map((chunk, index) => ({
       id: params.chunkIds?.[index] || randomUUID(),
@@ -184,16 +202,9 @@ export async function indexRagSource(params: {
     for (let start = 0; start < rows.length; start += 24) {
       await transaction.insert(ragSourceChunks).values(rows.slice(start, start + 24));
     }
-
-    return source.id;
   });
 
-  return {
-    sourceId,
-    chunks,
-    documentMap: buildDocumentMap(chunks),
-    embeddingModel: model,
-  };
+  return indexed;
 }
 
 export async function deleteRagSource(params: { sourceId: string; userId: string }): Promise<void> {
@@ -269,7 +280,9 @@ export async function retrieveRagContext(params: {
   queries: string[];
   maxChunks?: number;
   maxChars?: number;
+  signal?: AbortSignal;
 }): Promise<RetrievedRagContext> {
+  params.signal?.throwIfAborted();
   const [source] = await db.select({
     id: ragSources.id,
     embeddingModel: ragSources.embeddingModel,
@@ -289,7 +302,7 @@ export async function retrieveRagContext(params: {
 
   const cleanQueries = [...new Set(params.queries.map((query) => query.trim()).filter(Boolean))].slice(0, 10);
   if (cleanQueries.length === 0) throw new Error("Dense retrieval requires at least one query.");
-  const { vectors } = await createEmbeddings(cleanQueries);
+  const { vectors } = await createEmbeddings(cleanQueries, params.signal);
 
   const resultSets = await Promise.all(vectors.map(async (queryVector, queryIndex) => {
     const distance = cosineDistance(ragSourceChunks.embedding, queryVector);

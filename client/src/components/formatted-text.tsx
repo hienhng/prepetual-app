@@ -1,11 +1,18 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import type { Element, Root } from "hast";
+import { lazy, Suspense, useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { MATH_CHART_LANGUAGE } from "@shared/math-chart";
+import { remarkChatMath } from "@/lib/chat-inline-math";
 import { quizTableMarkdown } from "@/lib/quiz-markdown";
 import { cn } from "@/lib/utils";
+
+const MathChart = lazy(() => import("./math-chart"));
+const mathChartClass = `language-${MATH_CHART_LANGUAGE}`;
 
 function renderMathInText(text: string): string {
   if (!text) return "";
@@ -113,6 +120,84 @@ export function MathText({ content, className }: { content: string; className?: 
   );
 }
 
+const graphemeSegmenter = typeof Intl.Segmenter === "function"
+  ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+  : undefined;
+
+// Work from complete Markdown so emphasis, links, and math keep their formatting as text appears.
+function rehypeRevealText(length: number) {
+  return (root: Root) => {
+    let remaining = length;
+
+    function reveal(parent: Root | Element) {
+      for (const [index, child] of parent.children.entries()) {
+        if (remaining <= 0) {
+          parent.children.length = index;
+          break;
+        }
+
+        if (child.type === "text") {
+          const length = child.value.length;
+          if (remaining < length) {
+            const end = graphemeSegmenter?.segment(child.value).containing(remaining)?.index ?? remaining;
+            child.value = child.value.slice(0, end).replace(/[\uD800-\uDBFF]$/, "");
+          }
+          remaining -= length;
+        } else if (child.type === "element") {
+          const classes = child.properties.className;
+          if (Array.isArray(classes) && (classes.includes("language-math") || classes.includes(mathChartClass))) {
+            remaining -= child.children.reduce((length, node) => length + (node.type === "text" ? node.value.length : 0), 1);
+          } else if (child.children.length > 0) {
+            reveal(child);
+          } else {
+            remaining -= 1;
+          }
+        }
+      }
+    }
+
+    reveal(root);
+  };
+}
+
+export function TypedMarkdownText({ content, animate, className, charts }: { content: string; animate: boolean; className?: string; charts?: boolean }) {
+  const [visibleLength, setVisibleLength] = useState<number | undefined>(() =>
+    animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : undefined,
+  );
+
+  useEffect(() => {
+    if (!animate) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (motion.matches) {
+      setVisibleLength(undefined);
+      return;
+    }
+
+    const duration = Math.max(180, Math.min(2_400, content.length * 14));
+    const startedAt = performance.now();
+    const finish = () => {
+      window.clearInterval(timer);
+      setVisibleLength(undefined);
+    };
+    const timer = window.setInterval(() => {
+      const elapsed = performance.now() - startedAt;
+      if (elapsed >= duration || motion.matches) {
+        finish();
+      } else {
+        setVisibleLength(Math.max(1, Math.floor(content.length * elapsed / duration)));
+      }
+    }, 40);
+
+    return () => window.clearInterval(timer);
+  }, [animate, content]);
+
+  return (
+    <div aria-busy={visibleLength !== undefined}>
+      <MarkdownText content={content} className={className} visibleLength={visibleLength} charts={charts} chatMath />
+    </div>
+  );
+}
+
 const markdownComponents: Components = {
   h1: ({ children }) => <h1 className="mb-3 mt-6 text-2xl font-bold first:mt-0">{children}</h1>,
   h2: ({ children }) => <h2 className="mb-3 mt-6 text-xl font-bold first:mt-0">{children}</h2>,
@@ -179,9 +264,31 @@ export function QuizText({ content, className, inControl }: { content: string; c
     : <MathText content={content} className={className} />;
 }
 
-export function MarkdownText({ content, className, quiz, disableLinks }: {
+const markdownChartComponents: Components = {
+  ...markdownComponents,
+  pre: ({ children, node }) => {
+    const code = node?.children[0];
+    if (code?.type === "element" && code.tagName === "code" &&
+      Array.isArray(code.properties.className) && code.properties.className.includes(mathChartClass)) {
+      const source = code.children.map(child => child.type === "text" ? child.value : "").join("");
+      return <Suspense fallback={null}><MathChart source={source} /></Suspense>;
+    }
+    const Pre = markdownComponents.pre!;
+    return <Pre>{children}</Pre>;
+  },
+};
+
+/**
+ * Renders generated long-form content as safe Markdown while retaining the
+ * KaTeX support used elsewhere in the app. ReactMarkdown creates React nodes
+ * instead of injecting the generated text as HTML.
+ */
+export function MarkdownText({ content, className, visibleLength, chatMath, charts, quiz, disableLinks }: {
   content: string;
   className?: string;
+  visibleLength?: number;
+  chatMath?: boolean;
+  charts?: boolean;
   quiz?: boolean;
   disableLinks?: boolean;
 }) {
@@ -190,9 +297,9 @@ export function MarkdownText({ content, className, quiz, disableLinks }: {
   return (
     <div className={cn(quiz ? "min-w-0 max-w-full whitespace-pre-line" : "lecture-markdown text-base leading-7 text-foreground/90", className)}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
-        components={quiz ? quizMarkdownComponents : markdownComponents}
+        remarkPlugins={[remarkGfm, chatMath ? remarkChatMath : remarkMath]}
+        rehypePlugins={visibleLength === undefined ? [rehypeKatex] : [[rehypeRevealText, visibleLength], rehypeKatex]}
+        components={quiz ? quizMarkdownComponents : charts ? markdownChartComponents : markdownComponents}
         disallowedElements={disableLinks ? ["a"] : undefined}
         unwrapDisallowed={disableLinks}
       >

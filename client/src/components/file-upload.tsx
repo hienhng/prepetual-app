@@ -3,6 +3,7 @@ import { localizeProgressMessage } from "@/lib/localized-progress";
 import { useCallback, useState, useEffect } from "react";
 import { useDropzone } from "react-dropzone";
 import { Upload, Plus, X, Loader2, ArrowRight } from "lucide-react";
+import { AttachmentImagePreview, getAttachmentPreviewUrl } from "@/components/attachment-image-preview";
 import { FileTypeIcon } from "@/components/file-type-icon";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -208,9 +209,11 @@ export function FileUpload({ onTextExtracted, requireAuth = false, onRequireAuth
             </div>
             <div className="grid max-h-[45svh] grid-cols-1 gap-3 overflow-y-auto" data-testid="upload-preview-grid">
               {completedJobs.map(job => {
+                const image = getAttachmentPreviewUrl(job.imageDataUrl, job.documentImages?.[0]);
                 return (
                   <Card key={job.jobId} className="flex min-w-0 items-center gap-3 rounded-xl p-4" data-testid="upload-file-preview">
-                    <FileTypeIcon fileName={job.fileName} mimeType={job.fileType} />
+                    {image ? <AttachmentImagePreview src={image} name={job.fileName} /> :
+                      <FileTypeIcon fileName={job.fileName} mimeType={job.fileType} />}
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <p className="break-words text-sm font-bold" title={job.fileName}>{job.fileName}</p>
                       <p className="text-xs text-muted-foreground">{formatFileSize(job.fileSize, t('fileUpload.sizeUnavailable'))}</p>

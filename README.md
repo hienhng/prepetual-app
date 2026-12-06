@@ -55,7 +55,7 @@
     </td>
     <td valign="top">
       <h3>💡 Learn beyond the answer</h3>
-      <p>Generate summaries and lecture slides, ask questions about a quiz, and revisit mistakes with targeted review.</p>
+      <p>Generate summaries and lecture slides, ask about a quiz, visualize math with Prepal AI, and revisit mistakes with targeted review.</p>
     </td>
   </tr>
   <tr>
@@ -76,6 +76,8 @@
 <summary><strong>Behind the experience</strong> — processing and generation</summary>
 
 Uploads report background processing progress, and quiz generation streams progress through Server-Sent Events (SSE). Image processing combines AI transcription with English and Vietnamese OCR.
+
+Prepal AI displays function curves, line charts, scatter plots, and bar charts in chat. D3 renders the graphs. For function sampling or grouped calculations, the browser downloads Pyodide and the required NumPy or pandas packages on demand.
 
 </details>
 
@@ -137,12 +139,9 @@ Edit `.env` before starting the app:
 - Replace `SESSION_SECRET` with a random secret. Production requires at least 32 characters.
 - Set `APP_URL=http://localhost:5000` for local password-reset links.
 - Set the chat and embedding API credentials, endpoints, and model IDs for your providers. Model IDs must match the chosen endpoint.
-- Add `GEMINI_API_KEY`, or supply the SDK's `OPENAI_API_KEY` fallback, as described below.
+- Set `GEMINI_CHAT_API_KEY` for Prepal AI text chat.
 - Configure Gmail credentials, or remove both Gmail placeholder values to use development email logging.
 - Remove optional placeholder credentials for integrations you are not using.
-
-> [!IMPORTANT]
-> **One extra startup setting:** `server/openai.ts` initializes a Gemini SDK client when the module loads, even though that client is currently unused. The SDK requires `GEMINI_API_KEY` or its `OPENAI_API_KEY` fallback to be defined. This setting is missing from `.env.example`; add it alongside your main chat API key.
 
 ### 03 · Initialize the database
 
@@ -182,7 +181,7 @@ Open [localhost:5000](http://localhost:5000). Express serves both the API and th
 
 ## Configuration reference
 
-[.env.example](.env.example) contains the main configuration and rate-limit defaults. The startup requirement for `GEMINI_API_KEY` is an additional setting noted above.
+[.env.example](.env.example) contains the main configuration and rate-limit defaults.
 
 <details>
 <summary><strong>Environment variables</strong> — database, AI, authentication, and integrations</summary>
@@ -197,12 +196,13 @@ Open [localhost:5000](http://localhost:5000). Express serves both the API and th
 | `AI_INTEGRATIONS_OPENAI_BASE_URL` | Chat provider endpoint; the example uses `https://api.groq.com/openai/v1`. The SDK uses its OpenAI endpoint when omitted. |
 | `AI_QUIZ_MODEL` | Quiz generation model; defaults to `openai/gpt-oss-120b`. |
 | `AI_VALIDATION_MODEL` | Optional model for solving and independent answer audits; falls back to `AI_QUIZ_MODEL`. |
-| `AI_VISION_MODEL` | Image transcription model; defaults to `qwen/qwen3.8-27b`. |
+| `AI_VISION_MODEL` | Model for image transcription and Prepal AI image chat. Defaults to `qwen/qwen3.8-27b`. |
 | `AI_VISION_TEXT_TIMEOUT_MS` | AI image transcription time budget before OCR fallback; defaults to `30000`. |
 | `AI_EMBEDDING_API_KEY` | Embedding provider key for source retrieval; falls back to `OPENAI_API_KEY`. |
 | `AI_EMBEDDING_BASE_URL` | Embedding endpoint; defaults to `https://api.openai.com/v1`. |
 | `AI_EMBEDDING_MODEL` | Embedding model; defaults to `text-embedding-3-small`. Must support 1,536 output dimensions. |
-| `GEMINI_API_KEY` | Credential for the eagerly initialized Gemini client; required at startup unless `OPENAI_API_KEY` is set. |
+| `GEMINI_CHAT_API_KEY` | Dedicated Gemini credential required for Prepal AI text chat. |
+| `GEMINI_CHAT_MODEL` | Default Gemini model for Prepal AI text chat. Defaults to `gemini-3.5-flash-lite`. Users can select the Gemini 4 Hydrogen trial per conversation in Chat Settings. |
 | `GOOGLE_CLIENT_ID` | Enables Google sign-in. The current ID-token flow does not use a Google client secret. |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Gmail sender credentials for verification, password resets, and other email features. Required for email delivery in production; development logs email details when credentials are absent. |
 | `YOUTUBE_TRANSCRIPT_API_KEY` | Optional external YouTube transcript service key. |

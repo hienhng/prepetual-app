@@ -1,4 +1,8 @@
 import { createQuizChatHandler } from "./quiz-chat.js";
+import { createChatRequestSchema } from "../shared/create-chat.js";
+import { prepareCreateChatGrounding } from "./create-chat-grounding.js";
+import { loadLearnerContext } from "./learner-context.js";
+import { CreateChatConfigurationError, CreateChatResponseError, respondToCreateChat } from "./openai.js";
 import { createDailyRevisionHandler } from "./daily-revision.js";
 import { createProgressSummaryHandler, createProgressDetailHandler } from "./quiz-progress.js";
 import { answersMatch } from "../shared/answer-grading.js";
@@ -24,7 +28,7 @@ import { decodeUploadedFileName } from "../shared/upload-filename.js";
 import { ocrImageBuffer, terminateOCRWorker } from "./ocr.js";
 import { extractTextFromOfficeDocument } from "./office-extract.js";
 import { resolveQuizOutputLanguage, generateStudyMaterialFromPrompt, detectQuizSettingsFromPrompt, importExistingQuiz, quizChatResponse, classifyImages, extractTextFromImagesWithVision, reviseQuizQuestions, generateReviewQuestions, generateLectureTopicTitles, generateLectureFromMaterial } from "./openai.js";
-import { IMAGE_ANALYSIS_SOURCE_MARKER, generateQuizRequestSchema, submitQuizRequestSchema, insertBugReportSchema } from "../shared/schema.js";
+import { IMAGE_ANALYSIS_SOURCE_MARKER, MAX_SOURCE_TEXT_CHARS, generateQuizRequestSchema, submitQuizRequestSchema, insertBugReportSchema } from "../shared/schema.js";
 import type { Question, DifficultyLevel } from "@shared/schema";
 import { createJob, getJob, storeBuffer, processJob, deleteJob } from "./upload-jobs.js";
 import { extractTextFromPDFWithOCR } from "./pdf-extract.js";
@@ -658,13 +662,14 @@ export async function registerRoutes(
         return res.status(400).json({ message: "Unsupported file type" });
       }
 
-      if (!extractedText || extractedText.length < 50) {
+      const text = extractedText.trim().slice(0, MAX_SOURCE_TEXT_CHARS);
+      if (!text) {
         return res.status(400).json({
-          message: "Could not extract enough text from the document. Please try a different file with more readable content.",
+          message: "Could not extract text from the document. Please try a different file with readable content.",
         });
       }
 
-      res.json({ text: extractedText });
+      res.json({ text });
     } catch (error) {
       console.error("Text extraction error:", error);
       res.status(500).json({
@@ -840,7 +845,6 @@ export async function registerRoutes(
       const { questionCount, questionTypes, difficulty, sourceImageUrl, documentImages, isImageOnly } = validation.data;
       const sources = resolveQuizGenerationSources(validation.data);
       const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
 
       // Classify images to separate text-only from illustrations
       // For image-only uploads, we still need images for the AI to analyze even if they're text-only
@@ -1569,6 +1573,7 @@ IMPORTANT NOTE:
         topicCount,
         title: quiz.title,
         difficulty: quiz.difficulty || "medium",
+        learnerContext: await loadLearnerContext(storage, req.user.claims.sub, quiz.id),
       });
       console.log(`[LECTURE GEN] AI lecture generation returned ${lecture ? 'OK' : 'NULL'} for quiz ${id}`);
 
@@ -2130,6 +2135,7 @@ IMPORTANT NOTE:
           count: needed,
           sourceText: quiz.sourceText || undefined,
           difficulty: quiz.difficulty as DifficultyLevel || "medium",
+          learnerContext: await loadLearnerContext(storage, userId, quiz.id),
         });
 
         selectedQuestions = [...selectedQuestions, ...extraQuestions];
@@ -2547,8 +2553,37 @@ If the question and study material are in a non-English language, respond with t
     storage,
     explain: explainQuizSubmission,
   }));
+  app.post("/api/create-chat", isAuthenticated, interactiveAiRateLimit, async (req, res) => {
+    const request = createChatRequestSchema.safeParse(req.body);
+    if (!request.success) return res.status(400).json({ message: "Invalid chat message or history." });
+    const userId = (req as typeof req & { user?: { claims?: { sub?: string } } }).user?.claims?.sub;
+    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+    try {
+      const [grounding, learnerContext] = await Promise.all([
+        prepareCreateChatGrounding(userId, request.data, { indexRagSource, retrieveRagContext }),
+        request.data.message.trim() ? loadLearnerContext(storage, userId) : undefined,
+      ]);
+      res.json(await respondToCreateChat(request.data, grounding, learnerContext, query => storage.getLearnerHistory(userId, query)));
+    } catch (error) {
+      if (error instanceof CreateChatConfigurationError) {
+        console.error("Create chat reply failed:", error.message);
+        return res.status(503).json({ message: "Prepal AI text chat needs a Gemini chat API key to be configured." });
+      }
+      const providerError = error instanceof OpenAI.APIError ? error : undefined;
+      const reason = error instanceof Error ? error.constructor.name : "Unknown error";
+      console.error("Create chat reply failed:", error instanceof CreateChatResponseError ? error.message : reason, providerError?.status ?? "");
+      if (providerError?.status === 429) {
+        const retryAfter = providerError.headers?.get("retry-after");
+        if (retryAfter) res.setHeader("Retry-After", retryAfter);
+        return res.status(429).json({ message: "Prepal AI’s model provider reached its rate limit. Please try again later." });
+      }
+      res.status(502).json({ message: "Prepal AI couldn't respond. Please try again." });
+    }
+  });
+
   app.post("/api/quiz-chat", interactiveAiRateLimit, createQuizChatHandler({
     storage,
+    loadLearnerContext: (userId, quizId) => loadLearnerContext(storage, userId, quizId),
     retrieveRagContext,
     quizChatResponse,
   }));

@@ -1,17 +1,20 @@
 import { useLanguage } from "@/lib/language-context";
 import { useState, useRef, useEffect } from "react";
-import { Send, Loader2, Search, Copy, Clock, X, HelpCircle, Lightbulb, BookOpen, RefreshCw, MessageCircleQuestion, LayoutGrid, ChevronDown, Maximize2, Minimize2 } from "lucide-react";
+import { Send, Loader2, Search, Clock, X, HelpCircle, Lightbulb, BookOpen, RefreshCw, MessageCircleQuestion, LayoutGrid, ChevronDown, Maximize2, Minimize2 } from "lucide-react";
+import { ChatResponseActions } from "@/components/chat-response-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { motion, AnimatePresence } from "framer-motion";
 import { apiRequest } from "@/lib/queryClient";
-import { MathText } from "@/components/formatted-text";
+import { MarkdownText, MathText } from "@/components/formatted-text";
 import { useAuth } from "@/hooks/useAuth";
+import { toast } from "@/hooks/use-toast";
 import AskPipIcon from "@/components/ui/ask-pip-icon";
 import type { Question } from "@shared/schema";
 import { MAX_CHAT_MESSAGE_CHARS, prepareChatHistory } from "@shared/quiz-chat";
+import { hasMathChartFence } from "@shared/math-chart";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 interface ChatMessage {
@@ -20,6 +23,7 @@ interface ChatMessage {
   timestamp: number;
   id: string;
   isError?: boolean;
+  questionIndex?: number;
 }
 
 interface QuizChatbotProps {
@@ -52,35 +56,6 @@ function formatTime(timestamp: number): string {
   if (diffMinutes < 60) return `${diffMinutes}m`;
   if (diffMinutes < 1440) return `${Math.floor(diffMinutes / 60)}h`;
   return date.toLocaleDateString();
-}
-
-function MessageActions({ content, messageId }: { content: string; messageId: string }) {
-  const { t } = useLanguage();
-  const [copied, setCopied] = useState(false);
-  
-  const handleCopy = () => {
-    navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <motion.div
-      className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
-      initial={{ opacity: 0 }}
-      whileHover={{ opacity: 1 }}
-    >
-      <motion.button
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
-        onClick={handleCopy}
-        className="w-6 h-6 rounded-full flex items-center justify-center bg-slate-50 dark:bg-slate-800 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 border border-slate-200/30 dark:border-slate-700/30 text-slate-400 hover:text-slate-800 dark:text-slate-500 dark:hover:text-slate-200 transition-colors"
-        title={t("common.copy")}
-      >
-        <Copy className={`w-3 h-3 ${copied ? "text-green-500 hover:text-green-600" : ""}`} />
-      </motion.button>
-    </motion.div>
-  );
 }
 
 function TypingIndicator() {
@@ -186,6 +161,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [conversationMode, setConversationMode] = useState<ConversationMode>("general");
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
@@ -200,6 +176,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
   const animationRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestRef = useRef(0);
   const sendingRef = useRef(false);
+  const followLatest = useRef(true);
   const { user } = useAuth();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -232,7 +209,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
   };
 
   useEffect(() => {
-    if (messagesEndRef.current) {
+    if (followLatest.current && messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [messages, isLoading, revealedText, isOpen]);
@@ -247,9 +224,11 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
   useEffect(() => {
     requestRef.current++;
     sendingRef.current = false;
+    followLatest.current = true;
     setMessages([]);
     setInputValue("");
     setIsLoading(false);
+    setRegeneratingId(null);
     setAnimatingId(null);
     setRevealedText("");
     setSearchQuery("");
@@ -259,32 +238,28 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
     };
   }, [quizId]);
 
-  const handleSendMessage = async () => {
-    if (!inputValue.trim() || sendingRef.current) return;
-
+  async function requestReply(userMessage: string, history: ChatMessage[], questionIndex: number, replaceId?: string) {
+    if (sendingRef.current) return;
     sendingRef.current = true;
     const requestId = ++requestRef.current;
     if (animationRef.current) clearTimeout(animationRef.current);
     setAnimatingId(null);
 
-    const userMessage = inputValue.trim();
-    setInputValue("");
-    const messageId = `msg-${Date.now()}`;
-    
-    setMessages((prev) => [...prev, { 
-      role: "user", 
-      content: userMessage, 
-      timestamp: Date.now(),
-      id: messageId
-    }]);
-    setIsLoading(true);
+    followLatest.current = !replaceId;
+    if (replaceId) {
+      setRegeneratingId(replaceId);
+    } else {
+      setInputValue("");
+      setMessages(prev => [...prev, { role: "user", content: userMessage, timestamp: Date.now(), id: `user-${requestId}` }]);
+      setIsLoading(true);
+    }
 
     try {
       const response = await apiRequest("POST", "/api/quiz-chat", {
         quizId,
-        currentQuestionIndex,
+        currentQuestionIndex: questionIndex,
         userMessage,
-        chatHistory: prepareChatHistory(messages),
+        chatHistory: prepareChatHistory(history),
       });
 
       const data = await response.json();
@@ -292,15 +267,16 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
       if (typeof data.response !== "string" || !data.response.trim()) {
         throw new Error("Prepal returned an empty response. Please try again.");
       }
-      const assistantId = `msg-${Date.now()}`;
+      const assistantId = replaceId ?? `assistant-${requestId}`;
       const fullText: string = data.response;
+      const assistant: ChatMessage = { role: "assistant", content: fullText, timestamp: Date.now(), id: assistantId, questionIndex };
 
-      setMessages((prev) => [...prev, { 
-        role: "assistant", 
-        content: fullText, 
-        timestamp: Date.now(),
-        id: assistantId
-      }]);
+      if (replaceId) {
+        setMessages(prev => prev.map(message => message.id === replaceId ? assistant : message));
+        return;
+      }
+      setMessages(prev => [...prev, assistant]);
+      if (hasMathChartFence(fullText)) return;
 
       // Kick off word-by-word animation
       setAnimatingId(assistantId);
@@ -318,8 +294,12 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
         }
       };
       animationRef.current = setTimeout(revealNext, 28);
-    } catch (error: any) {
+    } catch (error) {
       if (requestId !== requestRef.current) return;
+      if (replaceId) {
+        toast({ title: t("chatbot.regenerateFailed"), variant: "destructive" });
+        return;
+      }
       setMessages((prev) => [
         ...prev,
         { 
@@ -327,16 +307,29 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
           content: error instanceof Error ? error.message : "Prepal could not respond. Please try again.",
           isError: true,
           timestamp: Date.now(),
-          id: `msg-${Date.now()}`
+          id: `assistant-${requestId}`
         },
       ]);
     } finally {
       if (requestId === requestRef.current) {
         sendingRef.current = false;
         setIsLoading(false);
+        setRegeneratingId(null);
       }
     }
-  };
+  }
+
+  function handleSendMessage() {
+    const message = inputValue.trim();
+    if (message) void requestReply(message, messages, currentQuestionIndex);
+  }
+
+  function regenerateReply(reply: ChatMessage) {
+    const promptIndex = messages.findIndex(message => message.id === reply.id) - 1;
+    const prompt = messages[promptIndex];
+    if (prompt?.role !== "user" || reply.questionIndex === undefined) return;
+    void requestReply(prompt.content, messages.slice(0, promptIndex), reply.questionIndex, reply.id);
+  }
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -487,7 +480,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
         ) : (
           <div className="space-y-6">
             <AnimatePresence initial={false}>
-              {filteredMessages.map((message, index) => (
+              {filteredMessages.map(message => (
                 <motion.div
                   key={message.id}
                   initial={{ opacity: 0, y: 10 }}
@@ -503,7 +496,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
                   )}
                   
                   <div
-                    className={`group min-w-0 max-w-[85%] rounded-2xl px-3.5 py-3 text-sm ${
+                    className={`min-w-0 max-w-[85%] rounded-2xl px-3.5 py-3 text-sm ${
                       message.role === "user"
                         ? "rounded-tr-sm bg-primary/10 text-foreground"
                         : "rounded-tl-sm bg-muted/50 text-foreground"
@@ -519,19 +512,26 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
                             transition={{ duration: 0.5, repeat: Infinity, repeatType: "reverse" }}
                           />
                         </span>
+                      ) : message.role === "assistant" && !message.isError && hasMathChartFence(message.content) ? (
+                        <MarkdownText content={message.content} className="text-sm" charts chatMath />
                       ) : (
                         <MathText content={message.content} />
                       )}
                     </div>
-                    <div className="flex items-center justify-between gap-2 mt-1.5">
-                      <span className="text-xs opacity-60 flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {formatTime(message.timestamp)}
-                      </span>
-                      {message.role === "assistant" && (
-                        <MessageActions content={message.content} messageId={message.id} />
-                      )}
-                    </div>
+                    <span className="mt-1.5 flex items-center gap-1 text-xs opacity-60">
+                      <Clock className="w-3 h-3" />
+                      {formatTime(message.timestamp)}
+                    </span>
+                    {message.role === "assistant" && !message.isError && animatingId !== message.id && (
+                      <div className="mt-1">
+                        <ChatResponseActions
+                          content={message.content}
+                          busy={isLoading || regeneratingId !== null}
+                          regenerating={regeneratingId === message.id}
+                          onRegenerate={() => regenerateReply(message)}
+                        />
+                      </div>
+                    )}
                   </div>
                   
                   {message.role === "user" && (
@@ -636,7 +636,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
             <Button
               size="icon"
               onClick={handleSendMessage}
-              disabled={!inputValue.trim() || isLoading}
+              disabled={!inputValue.trim() || isLoading || regeneratingId !== null}
               aria-label={t("chatbot.send")}
               className="h-9 w-9 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 shadow-none transition-colors"
             >

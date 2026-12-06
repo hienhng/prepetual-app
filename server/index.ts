@@ -52,7 +52,7 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
+      if (capturedJsonResponse && path !== "/api/create-chat" && path !== "/api/extract-text") {
         let resData = JSON.stringify(capturedJsonResponse);
         if (resData.length > 200) {
           resData = resData.substring(0, 200) + " ... (truncated)";

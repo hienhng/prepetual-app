@@ -4,9 +4,11 @@ import type { quizChatResponse } from "./openai.js";
 import type { retrieveRagContext } from "./rag.js";
 import { quizChatRequestSchema } from "./ai-input.js";
 import { canReadQuiz } from "./quiz-access.js";
+import type { LearnerContextLoader } from "./learner-context.js";
 
 interface ChatDependencies {
-  storage: Pick<IStorage, "getQuiz" | "getUser">;
+  storage: Pick<IStorage, "getQuiz">;
+  loadLearnerContext: LearnerContextLoader;
   retrieveRagContext: typeof retrieveRagContext;
   quizChatResponse: typeof quizChatResponse;
 }
@@ -39,14 +41,16 @@ export function createQuizChatHandler(deps: ChatDependencies): RequestHandler {
       const currentQuestion = quiz.questions[safeIndex];
       // Imported and older quizzes may not have an index. Their saved source
       // and questions still provide useful context without regenerating them.
-      const retrieval = quiz.ragSourceId && quiz.userId ? await deps.retrieveRagContext({
-        sourceId: quiz.ragSourceId,
-        ownerUserId: quiz.userId,
-        queries: [userMessage, currentQuestion.question, `${quiz.title}: ${userMessage}`],
-        maxChunks: 6,
-        maxChars: 8_000,
-      }) : undefined;
-      const chatUser = requesterId ? await deps.storage.getUser(requesterId) : undefined;
+      const [retrieval, learnerContext] = await Promise.all([
+        quiz.ragSourceId && quiz.userId ? deps.retrieveRagContext({
+          sourceId: quiz.ragSourceId,
+          ownerUserId: quiz.userId,
+          queries: [userMessage, currentQuestion.question, `${quiz.title}: ${userMessage}`],
+          maxChunks: 6,
+          maxChars: 8_000,
+        }) : undefined,
+        requesterId ? deps.loadLearnerContext(requesterId, quiz.id) : undefined,
+      ]);
       const response = await deps.quizChatResponse({
         quizTitle: quiz.title,
         questions: quiz.questions,
@@ -55,12 +59,7 @@ export function createQuizChatHandler(deps: ChatDependencies): RequestHandler {
         chatHistory,
         sourceMaterial: retrieval?.context ?? quiz.sourceText ?? undefined,
         isRagGrounded: Boolean(retrieval),
-        userPreferences: chatUser ? {
-          persona: chatUser.persona,
-          subjectInclination: chatUser.subjectInclination,
-          feedbackStyle: chatUser.feedbackStyle,
-          aiPartnership: chatUser.aiPartnership,
-        } : undefined,
+        learnerContext,
       });
       res.json({ response });
     } catch (error: any) {

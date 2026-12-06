@@ -4,9 +4,11 @@ import { db } from "./db.js";
 import { quizzes, ragSources, quizGenerationDrafts as drafts, type QuizCategory } from "../shared/schema.js";
 import { generateQuizQuestions, resolveQuizOutputLanguage, type QuizGenerationParams } from "./openai.js";
 import { indexRagSource } from "./rag.js";
+import { loadLearnerContext } from "./learner-context.js";
+import { storage } from "./storage.js";
 
 type Payload = {
-  generation: Omit<QuizGenerationParams, "onProgress" | "onCheckpoint" | "resumeState">;
+  generation: Omit<QuizGenerationParams, "onProgress" | "onCheckpoint" | "resumeState" | "learnerContext">;
   quiz: Omit<typeof quizzes.$inferInsert, "questions" | "title" | "category">;
   indexingText: string;
 };
@@ -71,6 +73,7 @@ export async function runGenerationDraft(draft: Draft, onProgress?: QuizGenerati
       }
     }
     const result = await generateQuizQuestions({ ...payload.generation,
+      learnerContext: await loadLearnerContext(storage, draft.userId),
       resumeState: draft.questions.length ? { questions: draft.questions, title: draft.title, category: draft.category as QuizCategory } : undefined,
       onProgress,
       onCheckpoint: async (checkpoint) => {

@@ -1,0 +1,32 @@
+.math-chart-axis-label {
+  height: 26px;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 26px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .math-chart-reveal {
+    transform-box: fill-box;
+    transform-origin: left center;
+    animation: math-chart-reveal 850ms cubic-bezier(0.35, 0.1, 0.25, 1) both;
+  }
+
+  .math-chart-grow {
+    transform-box: view-box;
+    animation: math-chart-grow 550ms ease-out both;
+  }
+}
+
+@keyframes math-chart-reveal {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes math-chart-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}

@@ -41,6 +41,17 @@ export function isSourceStructureMetadataQuestion(question: unknown): boolean {
   return englishLocationQuestion || vietnameseLocationQuestion;
 }
 
+/** Detects explicit references to source artifacts unavailable in the quiz. */
+export function hasExternalQuizSourceReference(question: unknown): boolean {
+  if (typeof question !== "string") return false;
+
+  const searchable = normalizeSearchText(question.replace(/[*_`]/g, ""));
+  const englishReference = /\b(?:the (?:uploaded|attached) (?:image|diagram|chart|document|file|worksheet)|(?:according to|as shown in|as given in) the (?:source material|image)|(?:in|from) breadcrumb\s+\d+)\b/u;
+  const vietnameseReference = /\b(?:(?:trong|tu) breadcrumb\s+\d+|(?:trong|tren|theo|dua vao) (?:hinh anh|tai lieu|tep) (?:dinh kem|da tai len|da cung cap)|theo cach tinh nhanh (?:tren|trong) de)\b/u;
+
+  return englishReference.test(searchable) || vietnameseReference.test(searchable);
+}
+
 function getChoicePrefixLabel(value: string): string | null {
   const match = String(value ?? "").normalize("NFKC").match(CHOICE_PREFIX);
   return (match?.[1] || match?.[2] || "").toUpperCase() || null;

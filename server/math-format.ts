@@ -1,13 +1,15 @@
 import katex from "katex";
 
-export const KATEX_FORMATTING_RULES = String.raw`MATHEMATICAL CONTENT AND KATEX (MANDATORY):
+export const KATEX_MARKDOWN_FORMATTING_RULES = String.raw`MATHEMATICAL CONTENT AND KATEX (MANDATORY):
 - Wrap every mathematical expression, formula, equation, variable used mathematically, and unit expression in $...$ for inline math or $$...$$ for display math.
 - Use KaTeX commands rather than Unicode lookalikes: $x^2$, $x_i$, $\sqrt{x}$, $\pi$, $\pm$, $\infty$, $\Delta T$, and $\rho = \frac{m}{V}$.
 - Format units inside math with \mathrm and explicit spacing, for example $c = 4200\,\mathrm{J/(kg\cdot K)}$.
 - Never emit bare LaTeX commands, bare ^ or _, raw Unicode superscripts/subscripts, or raw symbols such as √, ×, ÷, ±, ≈, ≤, ≥, ∞, Δ, or ρ outside math delimiters.
 - Keep ordinary prose outside math delimiters. Do not wrap an entire sentence in $...$.
-- In the raw JSON response, escape every LaTeX backslash as a JSON backslash. For example, emit "$\\frac{1}{2}$" in JSON so the parsed text becomes "$\frac{1}{2}$".
 - Ensure every delimiter is balanced and every expression is valid KaTeX.`;
+
+export const KATEX_FORMATTING_RULES = String.raw`${KATEX_MARKDOWN_FORMATTING_RULES}
+- In the raw JSON response, escape every LaTeX backslash as a JSON backslash. For example, emit "$\\frac{1}{2}$" in JSON so the parsed text becomes "$\frac{1}{2}$".`;
 
 const UNICODE_MATH_OUTSIDE_DELIMITERS = /[¹²³⁴⁵⁶⁷⁸⁹⁰₀₁₂₃₄₅₆₇₈₉√∑∫≈≠≤≥±∞×÷·°∆Δπρ]/u;
 const BARE_LATEX_COMMAND = /\\(?:frac|dfrac|tfrac|sqrt|pi|rho|Delta|theta|lambda|mu|sigma|sum|prod|int|cdot|times|div|pm|approx|neq|leq|geq|infty|mathrm|text|left|right)\b/u;

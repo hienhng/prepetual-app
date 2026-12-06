@@ -1,9 +1,12 @@
-import { eq, desc, and, or, gt, inArray, count, sql } from "drizzle-orm";
+import { eq, asc, desc, and, or, gt, inArray, count, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "./db.js";
 import { serializeFeedback, type FeedbackEvidence } from "./verified-feedback.js";
 import { revisionDayNumber, selectRevisionQuestions } from "./daily-revision.js";
 import type { DailyRevision } from "../shared/daily-revision.js";
 import type { QuizProgressDetail, QuizProgressSummary } from "../shared/quiz-progress.js";
+import type { LearnerActivity, LearnerPreferenceRecord } from "./learner-context.js";
+import type { LearnerHistoryLookup, LearnerHistoryQuery } from "./learner-history.js";
 import { 
   users, 
   quizzes, 
@@ -49,8 +52,45 @@ export type PublicQuizSummary = Pick<
   };
 };
 
+const learnerQuizFields = {
+  title: sql<string>`left(${quizzes.title}, 120)`,
+  category: sql<string | null>`left(${quizzes.category}, 50)`,
+  difficulty: sql<string | null>`left(${quizzes.difficulty}, 20)`,
+};
+const learnerPracticeCounts = {
+  answered: sql<number>`(SELECT count(*)::integer FROM jsonb_array_elements(${quizzes.questions}) AS items(question)
+    WHERE nullif(btrim(${quizProgress.answers}->>(question->>'id')), '') IS NOT NULL)`,
+  checked: sql<number>`(SELECT count(*)::integer FROM jsonb_array_elements(${quizzes.questions}) AS items(question)
+    WHERE ${quizProgress.checkedQuestions} ? (question->>'id'))`,
+  retried: sql<number>`(SELECT count(*)::integer FROM jsonb_array_elements(${quizzes.questions}) AS items(question)
+    WHERE nullif(btrim(${quizProgress.retryAnswers}->>(question->>'id')), '') IS NOT NULL)`,
+  total: sql<number>`jsonb_array_length(${quizzes.questions})`,
+};
+
+const learnerHistoryPageSize = 15;
+const learnerHistoryTotal = sql<number>`count(*) OVER ()`.mapWith(Number);
+
+function learnerHistoryFilters(date: AnyPgColumn, { from, before, search }: LearnerHistoryQuery) {
+  return and(
+    from ? sql`${date} >= ${from}::date` : undefined,
+    before ? sql`${date} < ${before}::date` : undefined,
+    search ? sql`(strpos(lower(${quizzes.title}), lower(${search})) > 0
+      OR strpos(lower(${quizzes.category}), lower(${search})) > 0)` : undefined,
+  );
+}
+
+function learnerHistoryPage<Row extends { totalMatches: number }>(matches: Row[], offset: number) {
+  const totalMatches = matches[0]?.totalMatches ?? (offset === 0 ? 0 : null);
+  const rows = matches.map(({ totalMatches: _, ...row }) => row);
+  const nextOffset = totalMatches !== null && offset + rows.length < totalMatches ? offset + rows.length : null;
+  return { rows, totalMatches, nextOffset };
+}
+
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
+  getLearnerPreferences(userId: string): Promise<LearnerPreferenceRecord | undefined>;
+  getLearnerActivity(userId: string, quizId?: string): Promise<LearnerActivity>;
+  getLearnerHistory(userId: string, query: LearnerHistoryQuery): ReturnType<LearnerHistoryLookup>;
   getUserByEmail(email: string): Promise<User | undefined>;
   getUserByGoogleId(googleId: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
@@ -116,6 +156,118 @@ export class DatabaseStorage implements IStorage {
   async getUser(id: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
+  }
+
+  async getLearnerPreferences(userId: string): Promise<LearnerPreferenceRecord | undefined> {
+    const [profile] = await db.select({
+      onboardingCompleted: users.onboardingCompleted,
+      persona: users.persona,
+      subjectInclination: users.subjectInclination,
+      feedbackStyle: users.feedbackStyle,
+      aiPartnership: users.aiPartnership,
+    }).from(users).where(eq(users.id, userId));
+    return profile;
+  }
+
+  async getLearnerActivity(userId: string, quizId?: string): Promise<LearnerActivity> {
+    const canRead = or(eq(quizzes.userId, userId), eq(quizzes.isPublic, 1));
+    const attemptOrder = [desc(quizResults.completedAt), quizResults.id];
+    const progressOrder = [desc(quizProgress.savedAt), quizProgress.id];
+    if (quizId) {
+      attemptOrder.unshift(desc(eq(quizResults.quizId, quizId)));
+      progressOrder.unshift(desc(eq(quizProgress.quizId, quizId)));
+    }
+    const [attempts, savedPractice, createdQuizzes] = await Promise.all([
+      db.select({
+        ...learnerQuizFields,
+        quizId: quizResults.quizId,
+        completedAt: quizResults.completedAt,
+        correctAnswers: quizResults.correctAnswers,
+        totalQuestions: quizResults.totalQuestions,
+        timeTaken: quizResults.timeTaken,
+        missedQuestions: sql<LearnerActivity["attempts"][number]["missedQuestions"]>`coalesce((
+          SELECT jsonb_agg(jsonb_build_object('id', id, 'stem', stem) ORDER BY ordinal)
+          FROM (
+            SELECT question->>'id' AS id, left(question->>'question', 180) AS stem, ordinal
+            FROM jsonb_array_elements(${quizzes.questions}) WITH ORDINALITY AS items(question, ordinal)
+            WHERE ${quizResults.wrongQuestionIds} ? (question->>'id')
+              AND nullif(question->>'question', '') IS NOT NULL
+            ORDER BY ordinal LIMIT 8
+          ) missed
+        ), '[]'::jsonb)`,
+      }).from(quizResults).innerJoin(quizzes, eq(quizResults.quizId, quizzes.id))
+        .where(and(eq(quizResults.userId, userId), canRead, gt(quizResults.totalQuestions, 0)))
+        .orderBy(...attemptOrder).limit(12),
+      db.select({
+        ...learnerQuizFields,
+        savedAt: quizProgress.savedAt,
+        answered: learnerPracticeCounts.answered,
+        checked: learnerPracticeCounts.checked,
+        retried: learnerPracticeCounts.retried,
+        totalQuestions: learnerPracticeCounts.total,
+      }).from(quizProgress).innerJoin(quizzes, eq(quizProgress.quizId, quizzes.id))
+        .where(and(eq(quizProgress.userId, userId), canRead))
+        .orderBy(...progressOrder).limit(4),
+      db.select(learnerQuizFields).from(quizzes).where(eq(quizzes.userId, userId))
+        .orderBy(desc(quizzes.createdAt), quizzes.id).limit(5),
+    ]);
+    return { attempts, savedPractice, createdQuizzes };
+  }
+
+  async getLearnerHistory(userId: string, query: LearnerHistoryQuery): ReturnType<LearnerHistoryLookup> {
+    const { kind, sort, offset = 0 } = query;
+    const dateOrder = sort === "oldest" ? asc : desc;
+    const listFields = { ...learnerQuizFields, totalMatches: learnerHistoryTotal };
+    const owner = eq(quizzes.userId, userId);
+    const canRead = or(owner, eq(quizzes.isPublic, 1));
+
+    if (kind === "created_quizzes") {
+      const quizzesCreated = await db.select({ ...listFields, createdAt: quizzes.createdAt }).from(quizzes)
+        .where(and(owner, learnerHistoryFilters(quizzes.createdAt, query)))
+        .orderBy(dateOrder(quizzes.createdAt), quizzes.id).limit(learnerHistoryPageSize).offset(offset);
+      return { kind, ...learnerHistoryPage(quizzesCreated, offset) };
+    }
+
+    if (kind === "saved_practice") {
+      const practice = await db.select({ ...listFields, savedAt: quizProgress.savedAt, ...learnerPracticeCounts })
+        .from(quizProgress).innerJoin(quizzes, eq(quizProgress.quizId, quizzes.id))
+        .where(and(eq(quizProgress.userId, userId), canRead, learnerHistoryFilters(quizProgress.savedAt, query)))
+        .orderBy(dateOrder(quizProgress.savedAt), quizProgress.id).limit(learnerHistoryPageSize).offset(offset);
+      return { kind, ...learnerHistoryPage(practice, offset) };
+    }
+
+    const attemptFilters = and(eq(quizResults.userId, userId), canRead, gt(quizResults.totalQuestions, 0),
+      learnerHistoryFilters(quizResults.completedAt, query));
+    if (kind === "attempts") {
+      const score = sql`${quizResults.correctAnswers}::numeric / nullif(${quizResults.totalQuestions}, 0)`;
+      const order = [dateOrder(quizResults.completedAt), quizResults.id];
+      if (sort === "highest_score") order.unshift(desc(score));
+      if (sort === "lowest_score") order.unshift(asc(score));
+      const attempts = await db.select({ ...listFields, completedAt: quizResults.completedAt,
+        correct: quizResults.correctAnswers, total: quizResults.totalQuestions, seconds: quizResults.timeTaken })
+        .from(quizResults).innerJoin(quizzes, eq(quizResults.quizId, quizzes.id)).where(attemptFilters)
+        .orderBy(...order).limit(learnerHistoryPageSize).offset(offset);
+      return { kind, ...learnerHistoryPage(attempts, offset) };
+    }
+
+    const scoreSummary = {
+      attempts: count(),
+      correct: sql<number>`coalesce(sum(${quizResults.correctAnswers}), 0)`.mapWith(Number),
+      total: sql<number>`coalesce(sum(${quizResults.totalQuestions}), 0)`.mapWith(Number),
+      accuracyPercent: sql<number | null>`round(100.0 * sum(${quizResults.correctAnswers}) / nullif(sum(${quizResults.totalQuestions}), 0), 1)`.mapWith(Number),
+    };
+    if (kind === "score_summary") {
+      const [summary] = await db.select(scoreSummary).from(quizResults)
+        .innerJoin(quizzes, eq(quizResults.quizId, quizzes.id)).where(attemptFilters);
+      return { kind, summary };
+    }
+
+    const month = sql`date_trunc('month', ${quizResults.completedAt})`;
+    const trend = await db.select({ ...scoreSummary, month: sql<string>`to_char(${month}, 'YYYY-MM')`,
+      totalMatches: learnerHistoryTotal })
+      .from(quizResults).innerJoin(quizzes, eq(quizResults.quizId, quizzes.id)).where(attemptFilters)
+      .groupBy(month).orderBy(sort === "newest" ? desc(month) : asc(month)).limit(learnerHistoryPageSize).offset(offset);
+    return { kind, ...learnerHistoryPage(trend, offset) };
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
