@@ -33,7 +33,9 @@ export function reconcileImportAnswerChecks(reasoning: Response, visual: Respons
       const matches = second.filter(candidate => candidate.sourceId === answer.sourceId);
       const other = matches.length === 1 ? matches[0] : undefined;
       const type = types.get(String(answer.sourceId));
-      if (answer.verified === true && other?.verified === true && answerKey(answer, type) !== undefined && answerKey(answer, type) === answerKey(other, type)) return answer;
+      const layoutIssue = answer.layoutIssue === true ? answer : other?.layoutIssue === true ? other : undefined;
+      if (!layoutIssue && answer.verified === true && other?.verified === true && answerKey(answer, type) !== undefined && answerKey(answer, type) === answerKey(other, type)) return answer;
+      if (layoutIssue) return { ...answer, verified: false, layoutIssue: true, reason: layoutIssue.reason || "A source layout discrepancy needs to be rechecked." };
       return {
         ...answer,
         verified: false,
@@ -57,17 +59,25 @@ function checkedAnswer(response: Response, item: ImportAnswerItem): Answer | und
   if (matches.length !== 1) return undefined;
   const answer = matches[0];
   if (typeof answer.verified !== "boolean") return undefined;
+  if (answer.layoutIssue === true) return { ...answer, verified: false };
   if (!answer.verified) return answer;
   if (typeof answer.solution !== "string" || !answer.solution.trim()) return undefined;
   if (item.type === "multiple_choice") {
     const options = item.options || [];
-    if (Number.isInteger(answer.correctOptionIndex) && Number(answer.correctOptionIndex) >= 0 && Number(answer.correctOptionIndex) < options.length) return answer;
+    const index = Number.isInteger(answer.correctOptionIndex) ? Number(answer.correctOptionIndex) : -1;
+    if (index >= 0 && index < options.length) return answer;
     const mapped = typeof answer.correctAnswer === "string" ? normalizeMultipleChoiceAnswerSet(options, answer.correctAnswer) : null;
-    return mapped ? { ...answer, correctOptionIndex: options.indexOf(mapped.correctAnswer) } : undefined;
+    if (mapped) return { ...answer, correctOptionIndex: options.indexOf(mapped.correctAnswer) };
+    if (index >= options.length) return { ...answer, verified: false, layoutIssue: true, reason: "The reported answer points beyond the extracted choices." };
+    return undefined;
   }
   if (item.type === "selection") {
     const indexes = answer.correctOptionIndexes;
-    return Array.isArray(indexes) && indexes.every(index => Number.isInteger(index) && index >= 0 && index < (item.options?.length || 0)) && new Set(indexes).size === indexes.length ? answer : undefined;
+    if (!Array.isArray(indexes) || indexes.some(index => !Number.isInteger(index) || index < 0) || new Set(indexes).size !== indexes.length) return undefined;
+    if (indexes.some(index => index >= (item.options?.length || 0))) {
+      return { ...answer, verified: false, layoutIssue: true, reason: "The reported statements point beyond the extracted choices." };
+    }
+    return answer;
   }
   if (typeof answer.correctAnswer !== "string" || !answer.correctAnswer.trim()) return undefined;
   if (item.type === "true_false") {

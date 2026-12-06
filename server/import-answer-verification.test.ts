@@ -31,15 +31,21 @@ test("truth and written answers are compared by their response type, not irrelev
   assert.equal((agreed.answers as any[])[0].verified, true);
 });
 
-test("answer disagreement stays flagged rather than being overridden by automatic recovery", async () => {
-  let calls = 0;
-  const result = await importQuizDocument("Câu 1: Which year?\nA. 1998\nB. 1997", async () => {
-    calls++;
+test("answer disagreement gets a proposed answer without clearing review", async () => {
+  const calls: string[] = [];
+  const result = await importQuizDocument("Câu 1: Which year?\nA. 1998\nB. 1997", async (prompt) => {
+    if (prompt.startsWith("Draft editable questions")) {
+      calls.push("draft");
+      return { drafts: [{ sourceId: "source-1", correctOptionIndex: 1 }] };
+    }
+    assert.ok(prompt.startsWith("Independently solve"));
+    calls.push("verify");
     return reconcileImportAnswerChecks({ answers: [answer(0)] }, { answers: [answer(1)] });
   }, [{ label: "Câu 1:", type: "multiple_choice" }]);
-  assert.equal(calls, 1);
-  assert.equal(result.questions[0].correctAnswer, "");
+  assert.deepEqual(calls, ["verify", "draft"]);
+  assert.equal(result.questions[0].correctAnswer, "1997");
   assert.match(result.questions[0].importReview!.reason, /Independent answer checks/);
+  assert.ok(result.questions[0].importReview?.modelDraft);
 });
 
 test("a redundant context copy is ignored without duplicating the question or rejecting its answer", async () => {
@@ -107,6 +113,26 @@ test("duplicate IDs, invalid indexes and missing solutions trigger a retry inste
     assert.equal(calls, 3);
     assert.equal((result.answers as any[])[0].verified, true);
   }
+});
+
+test("a persistent out-of-range answer asks for layout recovery instead of being accepted", async () => {
+  const items = [item("source-1")];
+  const result = await verifyImportAnswersWithRetry(retryPrompt(items), items, async () => ({ answers: [answer(2)] }));
+  const [checked] = result.answers as any[];
+  assert.equal(checked.verified, false);
+  assert.equal(checked.layoutIssue, true);
+  assert.match(checked.reason, /beyond the extracted choices/);
+});
+
+test("out-of-range grouped statement indexes request layout recovery", async () => {
+  const items: ImportAnswerItem[] = [{ ...item("source-1"), type: "selection" }];
+  const result = await verifyImportAnswersWithRetry(retryPrompt(items), items, async () => ({
+    answers: [{ ...answer(0), correctOptionIndexes: [0, 3] }],
+  }));
+  const [checked] = result.answers as any[];
+  assert.equal(checked.verified, false);
+  assert.equal(checked.layoutIssue, true);
+  assert.match(checked.reason, /beyond the extracted choices/);
 });
 
 test("failed or malformed responses cannot discard other completed answers or loop forever", async () => {

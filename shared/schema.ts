@@ -102,6 +102,9 @@ export const questionSchema = z.object({
     sourceText: z.string(),
     reason: z.string(),
     stage: z.enum(["inventory", "classification", "structure", "answer"]).optional(),
+    modelDraft: z.object({
+      uncertainty: z.string().optional(),
+    }).optional(),
   }).optional(),
 });
 

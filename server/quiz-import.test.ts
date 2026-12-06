@@ -145,6 +145,144 @@ test("counts mixed heading styles and headings on their own line", () => {
 
 test("ambiguous option labels are not split into fabricated choices", () => {
   assert.equal(parseImportedSourceItem({ id: "a", label: "1.", context: "", text: "Point A. lies here.\nA. One\nB. Two" }), null);
+  const item = { id: "a", label: "1.", context: "", text: "Where should you look?\nA. In the text\nB. See fig.C. for details." };
+  assert.deepEqual(parseImportedSourceItem(item)?.options, ["In the text", "See fig.C. for details."]);
+  assert.deepEqual(parseImportedSourceItem({ ...item, text: "Where should you look?\nA. In the text\nB. See groupC. for details." })?.options, ["In the text", "See groupC. for details."]);
+  assert.deepEqual(parseImportedSourceItem({ ...item, text: "Which is correct?\nA. First.B. Second.\nC. Third." })?.options, ["First.", "Second.", "Third."]);
+});
+
+test("recovers four run-together exam choices before the model solves the question", async () => {
+  const source = "Câu 8: Nước ta có nhiều dân tộc đã tạo nên\nA. nguồn lao động đông.B. mức sinh giảm nhanh.\nC. nền văn hoá đa dạng.D. chất lượng dân số cao.";
+  const options = ["nguồn lao động đông.", "mức sinh giảm nhanh.", "nền văn hoá đa dạng.", "chất lượng dân số cao."];
+  const prompts: string[] = [];
+  const model = fakeModel((items, answers) => {
+    assert.deepEqual(items[0].options, options);
+    return [{ ...answers[0], correctOptionIndex: 2 }];
+  });
+  const result = await importQuizDocument(source, async prompt => {
+    prompts.push(prompt.split("\n")[0]);
+    return model(prompt);
+  });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /^Independently solve/u);
+  assert.deepEqual(result.questions[0].options, options);
+  assert.equal(result.questions[0].correctAnswer, options[2]);
+  assert.equal(result.questions[0].importReview, undefined);
+});
+
+test("answer recovery cannot replace separate choices with merged source lines", async () => {
+  const sourceText = "Which is correct?\nA. First.B. Second.\nC. Third.D. Fourth.";
+  let recovered = false;
+  const model = fakeModel((_items, answers) => answers.map(answer => ({ ...answer, verified: false, reason: "Answer unclear." })));
+  const result = await importQuizDocument(`Câu 8: ${sourceText}`, async prompt => {
+    if (!prompt.startsWith("Reassess")) return model(prompt);
+    recovered = true;
+    const [item] = JSON.parse(prompt.split("\nITEMS:\n")[1]);
+    return {
+      questions: [{ sourceId: item.sourceId, type: "multiple_choice", singleQuestion: true, stemBlockIds: ["b1"], optionBlockIds: [["b2"], ["b3"]] }],
+      answers: [{ sourceId: item.sourceId, verified: true, solution: "Checked.", correctOptionIndex: 1 }],
+    };
+  });
+  assert.ok(recovered);
+  assert.deepEqual(result.questions[0].options, ["First.", "Second.", "Third.", "Fourth."]);
+  assert.equal(result.questions[0].correctAnswer, "");
+  assert.equal(result.questions[0].importReview?.sourceText, sourceText);
+});
+
+test("recovers choices attached directly to the preceding word as in the reported Câu 1", async () => {
+  const source = "Câu 1. Đặc điểm nào sau đây không đúng với dân số nước ta hiện nay?\nA. Cơ cấu giới tính khá cân cân bằngB. bao gồm nhiều dân tộc.\nC. Quy mô ngày càng đông.D. Tỉ lệ nam nhiều hơn nữa.";
+  const options = ["Cơ cấu giới tính khá cân cân bằng", "bao gồm nhiều dân tộc.", "Quy mô ngày càng đông.", "Tỉ lệ nam nhiều hơn nữa."];
+  const model = fakeModel((_items, answers) => [{ ...answers[0], correctOptionIndex: 3 }]);
+  const result = await importQuizDocument(source, model);
+  assert.equal(result.questions[0].importReview, undefined);
+  assert.deepEqual(result.questions[0].options, options);
+  assert.equal(result.questions[0].correctAnswer, options[3]);
+});
+
+test("imports the reported Câu 14 in printed choice-label order across two columns", async () => {
+  const source = "Câu 14. Vùng có mật độ dân số thấp nhất nước ta năm 2024 là\nA. Nam Trung BộC. Đông Nam Bộ.\nB. Đồng bằng sông Cửu Long.D. Trung du và miền núi phía Bắc.";
+  const options = ["Nam Trung Bộ", "Đồng bằng sông Cửu Long.", "Đông Nam Bộ.", "Trung du và miền núi phía Bắc."];
+  const result = await importQuizDocument(source, fakeModel((_items, answers) => [{ ...answers[0], correctOptionIndex: 3 }]));
+  assert.equal(result.questions[0].importReview, undefined);
+  assert.deepEqual(result.questions[0].options, options);
+  assert.equal(result.questions[0].correctAnswer, options[3]);
+});
+
+test("keeps the section heading after the reported Câu 36 as context for the next question", async () => {
+  const heading = "PHẦN II. Câu trắc nghiệm đúng sai.";
+  const source = [
+    "Câu 36. Cơ cấu lao động theo thành phần kinh tế ở nước ta hiện nay đang chuyển dịch chủ yếu do",
+    "A. quá trình công nghiệp hoá, hiện đại hoá đất nước nhanh.",
+    "B. khoa học - công nghệ tiến bộ, đầu tư nước ngoài tăng lên.",
+    "C. chính sách mở cửa, hội nhập quốc tế ngày càng sâu rộng.",
+    "D. sự đa dạng hoá sản xuất, đô thị hoá ngày càng phát triển.",
+    heading,
+    "Câu 1. The Earth is flat.\nA. True\nB. False",
+  ].join("\n");
+  const model = fakeModel();
+  const result = await importQuizDocument(source, async prompt => {
+    assert.doesNotMatch(prompt, /^Copy|^Reassess/u);
+    if (!prompt.startsWith("Classify")) return model(prompt);
+    const items = JSON.parse(prompt.split("\nSOURCE ITEMS:\n")[1]);
+    assert.equal(items[0].text.includes(heading), false);
+    assert.ok(items[1].context.endsWith(heading));
+    return classificationResponse(prompt);
+  });
+  assert.ok(result.questions.every(question => !question.importReview));
+  assert.equal(result.questions[0].options?.[3], "sự đa dạng hoá sản xuất, đô thị hoá ngày càng phát triển.");
+  assert.equal(result.questions[1].type, "true_false");
+});
+
+test("preserves section-like headings when they introduce multiple subparts of one question", () => {
+  const stem = "Complete both tasks.\nPart I. Describe the method.\nPart II. Explain the result.";
+  assert.equal(inventoryNumberedQuestions(`Question 1. ${stem}\nQuestion 2. Continue.`)?.[0].text, stem);
+});
+
+test("keeps a data table and splits joined lowercase grouped true/false statements", async () => {
+  const question = [
+    "Dựa vào bảng số liệu, chọn đúng hoặc sai trong mỗi ý a), b), c), d) sau đây:",
+    "Dân số trung bình phân theo giới tính của nước ta giai đoạn 2010 – 2021 (Đơn vị: triệu người)",
+    "",
+    "| Năm Tiêu chí | 2010 | 2015 | 2021 |",
+    "| Nam | 43 | 45 | 49 |",
+    "| Nữ | 44 | 46 | 48 |",
+  ].join("\n");
+  const statements = [
+    "Dân số nữ tăng nhanh hơn dân số nam.",
+    "Năm 2021, tỉ lệ dân số nữ chiếm 49,8%.",
+    "Tỉ lệ dân số nam ngày càng tăng.",
+    "Cơ cấu giới tính ngày càng tiến tới cân bằng.",
+  ];
+  const source = `Câu 3. ${question}\n\na) ${statements[0]}b) ${statements[1]}\nc) ${statements[2]}d) ${statements[3]}`;
+  const result = await importQuizDocument(source, async prompt => {
+    if (prompt.startsWith("Classify")) return { classifications: [{ sourceId: "source-1", type: "selection", truthStatements: true }] };
+    assert.ok(prompt.startsWith("Independently solve"));
+    const [item] = JSON.parse(prompt.split("\nITEMS:\n")[1]);
+    assert.deepEqual(item.options, statements);
+    return { answers: [{ sourceId: item.sourceId, verified: true, solution: "Checked the table.", correctOptionIndexes: [2, 3] }] };
+  });
+  assert.equal(result.questions[0].question, question);
+  assert.deepEqual(result.questions[0].options, statements);
+  assert.deepEqual(parseSelectionAnswer(result.questions[0].correctAnswer), statements.slice(2));
+  assert.equal(result.questions[0].selectionMode, "truth_statements");
+  assert.equal(result.questions[0].importReview, undefined);
+});
+
+test("preserves parenthetical words when finding joined statement labels", () => {
+  const text = "Judge each statement.\na) The first group (large) grew.b) The second group fell.\nc) The final sample (long) remained stable.d) The result was repeated.";
+  const question = parseImportedSourceItem({ id: "source-1", label: "1.", text, context: "" }, "selection");
+  assert.deepEqual(question?.options, [
+    "The first group (large) grew.", "The second group fell.",
+    "The final sample (long) remained stable.", "The result was repeated.",
+  ]);
+});
+
+test("keeps a multiline section introduction with the next numbered question", () => {
+  const first = "Choose one.\nA. One\nB. Two";
+  const introduction = "SECTION II. Written response\nUse the table below.\nRound to the nearest integer.";
+  const items = inventoryNumberedQuestions(`Question 1. ${first}\n${introduction}\nQuestion 2. Calculate the result.`);
+  assert.equal(items?.[0].text, first);
+  assert.ok(items?.[1].context.endsWith(introduction));
 });
 
 test("review state survives schema validation and requires a valid confirmed answer", async () => {

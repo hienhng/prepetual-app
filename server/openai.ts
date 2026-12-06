@@ -6,7 +6,7 @@ import OpenAI from "openai";
 import pLimit from "p-limit"; // Force reload: 2026-04-28 14:06
 import pRetry from "p-retry";
 import { importQuizDocument, type ImportSourceCheck } from "./quiz-import.js";
-import { parseExamImagePageReview, type VerifiedExamImagePage } from "./exam-image-source.js";
+import { ExamImagePageReviewError, parseExamImagePageReview, type VerifiedExamImagePage } from "./exam-image-source.js";
 import { examImageReadingViews } from "./exam-image-views.js";
 import { verifyImportAnswersWithRetry, type ImportAnswerItem } from "./import-answer-verification.js";
 import type { Question, QuestionType, DifficultyLevel, QuizCategory, GeneratedLecture, LectureSlide, LectureTopic, LectureStep } from "../shared/schema.js";
@@ -30,7 +30,7 @@ import {
   validateDetectedPromptSettings,
 } from "./prompt-material.js";
 import { POSITION_INDEPENDENT_EXPLANATION_RULE } from "./explanation-guidance.js";
-import { SELF_CONTAINED_QUESTION_RULES } from "./question-generation-guidance.js";
+import { QUIZ_TABLE_FORMATTING_RULE, SELF_CONTAINED_QUESTION_RULES } from "./question-generation-guidance.js";
 import { KATEX_FORMATTING_RULES, getKatexFormattingIssue } from "./math-format.js";
 import { normalizeSourceChunkIds } from "./rag-core.js";
 import { runValidationBatchesWithIsolation } from "./validation-batch.js";
@@ -1678,7 +1678,7 @@ export async function transcribeExamImage(imageUrl: string): Promise<string> {
 }
 
 /** Resolve extraction disagreements against the rendered page before indexing. */
-async function requestExamPageReview(imageUrl: string, selectableText: string, transcription: string, imageImport?: { sectionInstructions: string }): Promise<Record<string, unknown>> {
+async function requestExamPageReview(imageUrl: string, selectableText: string, transcription: string, imageImport?: { sectionInstructions: string; feedback?: string }): Promise<Record<string, unknown>> {
   const views = imageImport ? await examImageReadingViews(imageUrl) : [imageUrl];
   const response = await pRetry(() => openai.chat.completions.create({
     model: visionModel, temperature: 0, max_tokens: 16_384, response_format: { type: "json_object" },
@@ -1688,10 +1688,11 @@ Compare the selectable text and initial transcription with the rendered page. Tr
 Return the complete reconciled page text, not a list of corrections. Where essential data remains unclear, preserve its location and mark [unresolved: description]; never invent a value. Do not silently normalize a printed typo to a familiar formula.
 ${imageImport ? `RAW EXAM IMAGE COVERAGE CHECK:
 First independently read the FRONT printed page from the image; the initial transcription is an untrusted draft that may hallucinate duplicates, omit questions, misnumber headings, or invent choices. Correct those errors against the image. Ignore faint reverse-side text, underlying sheets, and surrounding devices. Do not preserve draft errors simply to match its numbering. Do not renumber the printed questions.
-Transcription must contain ONLY source text and factual diagram data. No English notes, commentary about cropping, invented headings, or placeholders for absent diagrams. Put every choice on its own line. Preserve leading choices belonging to the PREVIOUS page before the first question heading; do not assign them new labels. Preserve trailing fragments for continuation on the next page.
+Transcription must contain ONLY source text and factual diagram data. No Markdown styling, English notes, commentary about cropping, invented headings, or placeholders for absent diagrams. Start each printed question heading at the beginning of a line. Put every choice on its own line. Preserve leading choices belonging to the PREVIOUS page before the first question heading; do not assign them new labels. Preserve trailing fragments for continuation on the next page.
 Independently inventory every visible QUESTION HEADING in reading order, including a partial final question. Repeated headings belong in the inventory only if they are actually printed twice on the front page. For each heading return its exact label, original response type, option labels actually visible on THIS page, expected complete option labels when known from this section, whether it continues beyond the bottom edge, and whether essential visible text is unreadable. Do not invent question content or options to make an item complete. A cropped multiple-choice item remains multiple_choice, not short_answer. Use preceding section instructions below for continuation pages; a new section printed on this page takes precedence. selection includes grouped true/false statements; true_false is a single truth judgment. Return truthStatements:true only for grouped truth judgments.
 PRECEDING SECTION INSTRUCTIONS: ${imageImport.sectionInstructions || "(none; use the visible page instructions)"}
-Return JSON {"transcription":"complete corrected source text","leadingOptionLabels":["C","D"],"questions":[{"label":"Câu 1:","type":"multiple_choice","optionLabels":["A","B"],"expectedOptionLabels":["A","B","C","D"],"continuesOnNextPage":true,"unreadable":false,"truthStatements":false}]}. Use empty option-label arrays for written responses. Return type unknown if the original response format cannot be established.` : 'Return JSON {"transcription":"complete reconciled page text"}.'}
+Return JSON {"transcription":"complete corrected source text","leadingOptionLabels":["C","D"],"questions":[{"label":"Câu 1:","type":"multiple_choice","optionLabels":["A","B"],"expectedOptionLabels":["A","B","C","D"],"continuesOnNextPage":true,"unreadable":false,"truthStatements":false}]}. Use single letters for choice labels in the arrays. Keep the printed lettering and punctuation in the transcript. Use empty option-label arrays for written responses. Return type unknown if the original response format cannot be established.
+${imageImport.feedback ? `PREVIOUS REVIEW VALIDATION: ${imageImport.feedback} Reread the page image and return a fresh, complete transcription and inventory that agree with the printed source.` : ""}` : 'Return JSON {"transcription":"complete reconciled page text"}.'}
 SELECTABLE TEXT:\n${selectableText}\nINITIAL TRANSCRIPTION:\n${transcription}` },
       ...(imageImport ? [{ type: "text" as const, text: "The first image is the whole page; any following images are overlapping upper and lower DETAIL VIEWS OF THAT SAME PAGE. They are not additional pages. Read exact words and heading numbers from the detail views, using the whole page for order. Count each printed occurrence once and do not copy the draft's mistakes." }] : []),
       ...views.map(url => ({ type: "image_url" as const, image_url: { url, detail: "high" as const } })),
@@ -1699,7 +1700,11 @@ SELECTABLE TEXT:\n${selectableText}\nINITIAL TRANSCRIPTION:\n${transcription}` }
   }, quizModelRequestOptions()), { retries: 1, minTimeout: 1000, shouldRetry: ({ error }) => isRetryableAiError(error) });
   const inspected = inspectAiJsonCompletion(response);
   const text = inspected.result?.transcription;
-  if (typeof text !== "string" || !text.trim() || response.choices[0]?.finish_reason !== "stop") throw new Error("Could not verify the complete exam page transcription.");
+  if (typeof text !== "string" || !text.trim() || response.choices[0]?.finish_reason !== "stop") {
+    const message = "Could not verify the complete exam page transcription.";
+    if (imageImport) throw new ExamImagePageReviewError(message, "The previous response was incomplete. Return the complete page as a single JSON object in the requested format.");
+    throw new Error(message);
+  }
   return inspected.result!;
 }
 
@@ -1712,8 +1717,8 @@ export async function verifyExamPageTranscription(imageUrl: string, selectableTe
   return normalizeVisionTextResponse(text);
 }
 
-export async function verifyExamImageTranscription(imageUrl: string, transcription: string, sectionInstructions = ""): Promise<VerifiedExamImagePage> {
-  const reviewed = await requestExamPageReview(imageUrl, "", transcription, { sectionInstructions });
+export async function verifyExamImageTranscription(imageUrl: string, transcription: string, sectionInstructions = "", feedback?: string): Promise<VerifiedExamImagePage> {
+  const reviewed = await requestExamPageReview(imageUrl, "", transcription, { sectionInstructions, feedback });
   return parseExamImagePageReview(reviewed);
 }
 
@@ -1907,7 +1912,8 @@ CRITICAL RULES:
 ${POSITION_INDEPENDENT_EXPLANATION_RULE}
 - For math/science: show all calculations step-by-step leading to the chosen answer
 - For unit conversions: show every conversion factor
-${mode === "full" ? "- You may also rewrite the question text to be clearer and more precise" : "- Do NOT change the question text or answer options"}
+${mode === "full" ? "- You may also rewrite the question text to be clearer and more precise. Preserve any Markdown table and its data." : "- Do NOT change the question text or answer options"}
+- ${QUIZ_TABLE_FORMATTING_RULE}
 
 Respond in valid JSON with this exact structure:
 {
@@ -1940,6 +1946,7 @@ ${POSITION_INDEPENDENT_EXPLANATION_RULE}
 - For math/science: show all calculations step-by-step and verify the final answer
 - For unit conversions: double-check every conversion factor
 - The correct answer must be one of the provided options (do not change the options themselves)
+- Preserve any Markdown table and its data when rewriting the question. ${QUIZ_TABLE_FORMATTING_RULE}
 
 Respond in valid JSON with this exact structure:
 {
@@ -1969,6 +1976,7 @@ ${POSITION_INDEPENDENT_EXPLANATION_RULE}
 - For math/science: show all calculations step-by-step
 - For unit conversions: double-check every conversion factor
 - The correct answer must be one of the provided options (verbatim)
+- ${QUIZ_TABLE_FORMATTING_RULE}
 
 Respond in valid JSON with this exact structure:
 {

@@ -20,7 +20,7 @@ import { IMAGE_ANALYSIS_DISPLAY_TEXT, IMAGE_ANALYSIS_SOURCE_MARKER, type Questio
 import confetti from "canvas-confetti";
 import { QuizChatbot } from "@/components/quiz-chatbot";
 import AskPipIcon from "@/components/ui/ask-pip-icon";
-import { MathText } from "@/components/formatted-text";
+import { hasMarkdownTable, MathText, QuizText } from "@/components/formatted-text";
 import { answersMatch, hasJudgedShortAnswer, isAnswerCorrect, normalizeTrueFalseAnswer } from "@shared/answer-grading";
 import { fetchJudgedShortAnswer, fetchVerifiedQuizFeedback, getQuestionFeedbackSignature, getQuizOptionExplanation } from "@/lib/verified-quiz-feedback";
 
@@ -792,7 +792,7 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
             {isCorrect ? t('quizPlayer.doingGreat') : t('quizPlayer.keepGoing')}
           </p>
           {!isCorrect && currentQuestion.type === "selection" && (!isGuest || isRetryQuestion) && getWrongAnswerExplanation(selectedAnswer) && (
-            <p className="text-sm mt-2"><MathText content={getWrongAnswerExplanation(selectedAnswer)!} /></p>
+            <QuizText className="mt-2 block text-sm" content={getWrongAnswerExplanation(selectedAnswer)!} />
           )}
         </div>
       </motion.div>
@@ -995,9 +995,7 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
                           className="overflow-hidden"
                         >
                           <div className="px-3 pb-3 pt-1">
-                            <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                              <MathText content={(isCorrectOpt ? currentExplanation : currentWrongExplanation) || ""} />
-                            </p>
+                            <QuizText className="text-xs sm:text-sm text-muted-foreground leading-relaxed" content={(isCorrectOpt ? currentExplanation : currentWrongExplanation) || ""} />
                           </div>
                         </motion.div>
                       )}
@@ -1087,9 +1085,7 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
                     className="overflow-hidden"
                   >
                     <div className="px-4 pb-4 pt-1">
-                      <p className="text-sm text-muted-foreground leading-relaxed">
-                        <MathText content={aiGrading?.explanation || ""} />
-                      </p>
+                      <QuizText className="text-sm text-muted-foreground leading-relaxed" content={aiGrading?.explanation || ""} />
                     </div>
                   </motion.div>
                 )}
@@ -1201,9 +1197,9 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
                           : <Circle aria-hidden="true" className="h-6 w-6" strokeWidth={2.5} />
                     ) : optionLabels[index]}
                   </div>
-                  <span className={`text-sm sm:text-base flex-1 font-bold transition-colors ${isChecked && isCorrectOpt ? "text-green-700 dark:text-green-400" : isChecked && isSelected && !isCorrectOpt ? "text-red-700 dark:text-red-400" : "font-medium"}`}>
-                    <MathText content={option} />
-                  </span>
+                  <div className={`min-w-0 text-sm sm:text-base flex-1 font-bold transition-colors ${isChecked && isCorrectOpt ? "text-green-700 dark:text-green-400" : isChecked && isSelected && !isCorrectOpt ? "text-red-700 dark:text-red-400" : "font-medium"}`}>
+                    <QuizText content={option} inControl />
+                  </div>
                   <AnimatePresence>
                     {isSelected && isChecked && isCorrectOpt && (
                       <motion.div
@@ -1279,9 +1275,7 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
                         className="overflow-hidden"
                       >
                         <div className="px-4 pb-4 pt-1">
-                          <p className="text-sm text-muted-foreground leading-relaxed">
-                            <MathText content={(isCorrectOpt ? currentExplanation : currentWrongExplanation) || ""} />
-                          </p>
+                          <QuizText className="text-sm text-muted-foreground leading-relaxed" content={(isCorrectOpt ? currentExplanation : currentWrongExplanation) || ""} />
                         </div>
                       </motion.div>
                     )}
@@ -1523,6 +1517,7 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
   }, [canCheck, handleCheck]);
 
   if (!currentQuestion) return null;
+  const QuestionHeading = hasMarkdownTable(currentQuestion.question) ? "div" : "h2";
 
   const displayQuestionNum = isRetryQuestion 
     ? originalQuestions.findIndex(q => q.id === currentQuestion.originalId) + 1
@@ -1761,9 +1756,9 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
                     </Dialog>
                   </div>
                   
-                  <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold text-foreground leading-snug" data-testid="text-question">
-                    <MathText content={currentQuestion.question} />
-                  </h2>
+                  <QuestionHeading className="min-w-0 text-xl sm:text-2xl lg:text-3xl font-bold text-foreground leading-snug" data-testid="text-question">
+                    <QuizText content={currentQuestion.question} />
+                  </QuestionHeading>
                 </div>
 
                 

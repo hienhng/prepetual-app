@@ -11,8 +11,99 @@ export type SourceItem = {
   reviewReason?: string;
 };
 
+export const normalizeExamLabel = (label: string) => label.toLocaleLowerCase().replace(/[\s.():：]/gu, "");
+
+type SourceChoiceMarker = { label: string; start: number; end: number; attached: boolean };
+
+export function sourceChoiceOrder(text: string, markers: SourceChoiceMarker[]): number[] | null {
+  if (markers.length < 2) return null;
+  const indexes = markers.map((_, index) => index);
+  const followsLabels = (order: number[]) => order.every((markerIndex, index) =>
+    markers[markerIndex].label === String.fromCharCode(65 + index));
+  if (followsLabels(indexes)) return indexes;
+
+  // A column layout read across rows may look like A, C / B, D.
+  // Only reorder a complete rectangular grid whose labels agree with its columns.
+  const rowsByLine = new Map<number, number[]>();
+  for (const [index, marker] of markers.entries()) {
+    const lineStart = text.lastIndexOf("\n", marker.end - 1);
+    const row = rowsByLine.get(lineStart) ?? [];
+    row.push(index);
+    rowsByLine.set(lineStart, row);
+  }
+  const rows = [...rowsByLine.values()];
+  const columns = rows[0].length;
+  if (rows.length < 2 || columns < 2 || rows.some(row => row.length !== columns)) return null;
+  const columnOrder = rows[0].flatMap((_, column) => rows.map(row => row[column]));
+  return followsLabels(columnOrder) ? columnOrder : null;
+}
+
+export function sourceChoiceMarkers(text: string, verifiedLabels?: string[]) {
+  const markers = Array.from(text.matchAll(/(?:^|\s)(?:\(([A-Ha-h])\)|([A-Ha-h])[).:：])[ \t]*|(?<=[\p{L}\p{N}\p{M}][.!?;]|[\p{Ll}\p{N}\p{M}])(?:([B-H])[).:：]|([b-h])\))[ \t]+(?=\S)|(?<=[\p{L}\p{N}\p{M}][.!?;])([b-h])[.:：][ \t]+(?=\S)/gu), match => {
+    const letter = match[1] || match[2] || match[3] || match[4] || match[5];
+    const start = match.index!;
+    const tokenStart = start + match[0].search(/\S/u);
+    const lineStart = text.lastIndexOf("\n", tokenStart - 1) + 1;
+    const linePrefix = text.slice(lineStart, tokenStart);
+    const lower = letter === letter.toLowerCase();
+    return {
+      label: letter.toUpperCase(),
+      lower,
+      notation: match[0].trim().replace(letter, ""),
+      lineLeading: !linePrefix.trim(),
+      parentheticalEnding: lower && Boolean(match[4]) && linePrefix.lastIndexOf("(") > linePrefix.lastIndexOf(")"),
+      start,
+      end: start + match[0].length,
+      attached: Boolean(match[3] || match[4] || match[5]),
+    };
+  });
+  const firstStatement = markers.findIndex(marker => marker.lower && marker.lineLeading && marker.label === "A");
+  // A grouped item's directions may mention a), b), c), d) before the
+  // actual line-leading a). Those inline references belong to the stem.
+  const choices = firstStatement > 0 && markers.slice(0, firstStatement).every(marker => marker.lower && !marker.lineLeading)
+    ? markers.slice(firstStatement) : markers;
+  const regular = choices.filter(marker => !marker.attached);
+  const attached = choices.filter(marker => marker.attached &&
+    (!marker.lower || (regular[0]?.lower && marker.notation === regular[0].notation && !marker.parentheticalEnding)));
+  if (!attached.length || regular[0]?.label !== "A") return regular;
+  // Flattened columns can leave choices joined like "first.B. second" or "firstB. second".
+  // Require corroboration from a later regular label or a second joined label
+  // so an isolated abbreviation at the end of a choice cannot add a choice.
+  const corroborated = attached.length > 1 || attached[0].start < regular.at(-1)!.start;
+  const joined = [...regular, ...attached].sort((left, right) => left.start - right.start);
+  const actual = joined.map(marker => marker.label).sort();
+  // A complete label set in an irregular order is useful evidence for layout
+  // recovery, even when its geometry is not clear enough for direct parsing.
+  if (corroborated && actual.every((label, index) => label === String.fromCharCode(65 + index))) return joined;
+  if (verifiedLabels?.length === joined.length) {
+    const verified = [...verifiedLabels].sort();
+    if (actual.every((label, index) => label === verified[index] && label !== actual[index - 1])) return joined;
+  }
+  return regular;
+}
+
 export function sourceBlocks(text: string) {
   return text.split(/\r?\n/u).map((text, index) => ({ id: `b${index + 1}`, text }));
+}
+
+export function isSourcePageNumber(line: string) {
+  return /^[ \t]*\(?(?:Page|Trang)[ \t]+\d+(?:[ \t]*(?:\/|of)[ \t]*\d+)?\)?[ \t]*$/iu.test(line);
+}
+
+/** A closing section heading belongs to the next item's context. */
+export function separateFollowingSection(item: SourceItem, hasFollowingQuestion = false): SourceItem {
+  if (item.reviewReason) return item;
+  const text = item.text.trimEnd();
+  const headings = [...text.matchAll(/\r?\n[ \t]*(?:PHẦN|SECTION|PART)[ \t]+(?:[IVXLCDM]+|\d+)(?:[.):：][^\r\n]*)?[ \t]*$/gimu)];
+  // Several headings inside the same item may be the question's own subparts.
+  if (headings.length !== 1) return item;
+  const [heading] = headings;
+  const before = text.slice(0, heading.index).trimEnd();
+  const after = text.slice(heading.index! + heading[0].length);
+  // Multiline introductions can move with a section heading once there is
+  // evidence of a complete choice list before it and another question after it.
+  if (after.trim() && (!hasFollowingQuestion || !sourceChoiceOrder(before, sourceChoiceMarkers(before)) || sourceChoiceMarkers(after).length)) return item;
+  return { ...item, text: before, originalText: item.originalText || item.text };
 }
 
 export function exactSourceQuote(source: string, quote: unknown): string | null {
@@ -55,51 +146,112 @@ export function readTruthStatementKey(answerKey: string | undefined, optionCount
   return verdicts.size === optionCount ? Array.from({ length: optionCount }, (_, i) => i).filter(i => verdicts.get(i)) : null;
 }
 
+type SourceSlice = { line: number; start: number; end: number };
+type SourceField = { text: string; first: SourceSlice; last: SourceSlice };
+
+function endsBefore(left: SourceSlice, right: SourceSlice) {
+  return left.line < right.line || (left.line === right.line && left.end <= right.start);
+}
+
+function printedChoiceIndex(text: string) {
+  const match = /^(?:\(([A-Ha-h1-8])\)|([A-Ha-h1-8])[).:：\-])\s*/u.exec(text);
+  if (!match) return null;
+  const label = (match[1] || match[2]).toUpperCase();
+  return /^[A-H]$/u.test(label) ? { scheme: "letter", index: label.charCodeAt(0) - 65 } : { scheme: "number", index: Number(label) - 1 };
+}
+
 /** References contain source block IDs, not model-authored question wording.
- * Every nonempty block must be accounted for, and blocks may not be reused. */
+ * Exact quotes can subdivide a line. Every source character outside whitespace
+ * must belong to one field, with no reuse. */
 export function questionFromBlockReferences(raw: any, item: SourceItem, type: QuestionType): Question | null {
-  if (raw?.sourceId !== item.id || !Array.isArray(raw.stemBlockIds)) return null;
-  const blocks = sourceBlocks(item.text);
-  const used = new Set<string>();
-  let lastFieldIndex = -1;
-  const read = (ids: unknown, supporting = false): string | null => {
-    if (!Array.isArray(ids) || !ids.length) return null;
-    let previous = -1;
-    const parts: string[] = [];
-    for (const id of ids) {
-      const index = blocks.findIndex(block => block.id === id);
-      if (index < 0 || index <= previous || used.has(id) || !supporting && index <= lastFieldIndex) return null;
-      used.add(id); previous = index; parts.push(blocks[index].text);
-      if (!supporting) lastFieldIndex = index;
-    }
-    return parts.join("\n").trim() || null;
+  if (raw?.sourceId !== item.id) return null;
+  const usesSpans = raw.sourceLayout !== undefined;
+  if (!usesSpans && raw.ignoredBlocks != null && !Array.isArray(raw.ignoredBlocks)) return null;
+  const layout = usesSpans ? raw.sourceLayout : {
+    stem: raw.stemBlockIds,
+    choices: raw.optionBlockIds,
+    supporting: raw.ignoredBlocks?.map((entry: any) => ({ reason: entry?.reason, refs: entry?.blockIds })),
   };
-  const stem = read(raw.stemBlockIds);
+  if (!layout) return null;
+  const blocks = sourceBlocks(item.text);
+  const lineById = new Map(blocks.map((block, line) => [block.id, line]));
+  const coverage: SourceSlice[][] = blocks.map(() => []);
+  const read = (refs: unknown): SourceField | null => {
+    if (!Array.isArray(refs) || !refs.length) return null;
+    const slices: SourceSlice[] = [];
+    let text = "";
+    for (const ref of refs) {
+      const line = lineById.get(typeof ref === "string" ? ref : usesSpans ? ref?.blockId : undefined);
+      if (line === undefined) return null;
+      const source = blocks[line].text;
+      const quote = typeof ref === "string" ? source : typeof ref.quote === "string" ? ref.quote.trim() : "";
+      const start = typeof ref === "string" ? 0 : source.indexOf(quote);
+      if (typeof ref !== "string" && (!quote || start < 0 || source.indexOf(quote, start + 1) >= 0)) return null;
+      const slice = { line, start, end: start + quote.length };
+      const previous = slices.at(-1);
+      if (previous && !endsBefore(previous, slice)) return null;
+      const gap = previous?.line === line ? source.slice(previous.end, start) : previous ? "\n" : "";
+      if (gap.trim()) return null;
+      text += gap + source.slice(start, slice.end);
+      slices.push(slice);
+      coverage[line].push(slice);
+    }
+    return text.trim() ? { text: text.trim(), first: slices[0], last: slices.at(-1)! } : null;
+  };
+  const stem = read(layout.stem);
   if (!stem) return null;
-  const options: string[] = [];
-  if (raw.optionBlockIds !== undefined && !Array.isArray(raw.optionBlockIds)) return null;
-  for (const ids of raw.optionBlockIds || []) {
-    const option = read(ids);
-    if (!option) return null;
-    options.push(stripChoiceLabel(option));
+  if (layout.choices !== undefined && !Array.isArray(layout.choices)) return null;
+  const choices: SourceField[] = [];
+  for (const refs of layout.choices || []) {
+    const choice = read(refs);
+    if (!choice || !endsBefore(stem.last, choice.first)) return null;
+    choices.push(choice);
   }
-  // Any intentionally omitted source material must be explicit and reviewed.
-  const ignored = raw.ignoredBlocks || [];
+  const inSourceOrder = choices.every((choice, index) => index === 0 || endsBefore(choices[index - 1].last, choice.first));
+  let orderedChoices = choices;
+  if (usesSpans && choices.length >= 2) {
+    const labels = choices.map(choice => printedChoiceIndex(choice.text));
+    const labeled = labels.flatMap((label, index) => label ? [{ ...label, choice: choices[index] }] : []);
+    if (labeled.length === choices.length) {
+      labeled.sort((left, right) => left.index - right.index);
+      if (labeled.some((label, index) => label.scheme !== labeled[0].scheme || label.index !== index)) return null;
+      orderedChoices = labeled.map(label => label.choice);
+    } else if (!inSourceOrder) return null;
+  } else if (!inSourceOrder) {
+    return null;
+  }
+  const options = orderedChoices.map(choice => stripChoiceLabel(choice.text));
+  const localContext = layout.context === undefined ? undefined : read(layout.context);
+  if (localContext === null) return null;
+  // Track unverified omissions even when the model accounts for every block.
+  const ignored = layout.supporting || [];
   if (!Array.isArray(ignored)) return null;
+  let unverifiedOmission = false;
   for (const entry of ignored) {
-    if (!["heading", "footer", "shared_context", "answer_key"].includes(entry?.reason) || !read(entry.blockIds, true)) return null;
+    if (!["heading", "footer", "shared_context", "answer_key"].includes(entry?.reason)) return null;
+    const content = read(entry.refs);
+    if (!content) return null;
+    if (entry.reason !== "footer" || !content.text.split(/\r?\n/u).filter(line => line.trim()).every(isSourcePageNumber)) unverifiedOmission = true;
   }
-  if (blocks.some(block => block.text.trim() && !used.has(block.id))) return null;
+  for (const [line, slices] of coverage.entries()) {
+    const text = blocks[line].text;
+    let end = 0;
+    for (const slice of slices.sort((left, right) => left.start - right.start)) {
+      if (slice.start < end || text.slice(end, slice.start).trim()) return null;
+      end = slice.end;
+    }
+    if (text.slice(end).trim()) return null;
+  }
   if ((type === "multiple_choice" || type === "selection") && (options.length < 2 || options.some(option => !option) || new Set(options).size !== options.length)) return null;
   if (type === "short_answer" && options.length) return null;
   if (type === "true_false" && options.length && !binaryTruthOptions(options)) return null;
   const context = raw.context ? exactSourceQuote(item.context, raw.context) : "";
   if (context === null) return null;
   const question: Question = {
-    id: randomUUID(), type, question: context ? `${context}\n\n${stem}` : stem,
+    id: randomUUID(), type, question: [context, localContext?.text, stem.text].filter(Boolean).join("\n\n"),
     options: type === "true_false" ? ["True", "False"] : type === "short_answer" ? undefined : options,
     correctAnswer: "",
   };
-  if (ignored.length) question.importReview = { sourceLabel: item.label, sourceText: item.originalText || item.text, stage: "structure", reason: "Some source blocks were classified as supporting material. Confirm that the full question and every option were retained." };
+  if (unverifiedOmission) question.importReview = { sourceLabel: item.label, sourceText: item.originalText || item.text, stage: "structure", reason: "Some source blocks were classified as supporting material. Confirm that the full question and every option were retained." };
   return question;
 }

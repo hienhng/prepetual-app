@@ -71,6 +71,19 @@ test("block references preserve multiline formulas without asking the model to r
   assert.equal(questionFromBlockReferences({ ...refs, stemBlockIds: ["invented"] }, item, "multiple_choice"), null);
 });
 
+test("exact source spans divide inline fields and require complete, nonoverlapping coverage", () => {
+  const item = { id: "source-1", label: "1.", text: "Choose one. • Alpha • Beta", context: "" };
+  const ref = (quote: string) => ({ blockId: "b1", quote });
+  const stem = [ref("Choose one.")];
+  const choices = [[ref("• Alpha")], [ref("• Beta")]];
+  const parse = (sourceLayout: unknown) => questionFromBlockReferences({ sourceId: item.id, sourceLayout }, item, "multiple_choice");
+  assert.deepEqual(parse({ stem, choices })?.options, ["Alpha", "Beta"]);
+  assert.equal(parse({ stem, choices: [[ref("• Alpha")], [ref("Beta")]] }), null);
+  assert.equal(parse({ stem, choices, context: [ref("Alpha")] }), null);
+  assert.equal(parse({ stem, choices: [[ref("• Alpha")], [ref("• Gamma")]] }), null);
+  assert.equal(parse({ stem, choices: [...choices].reverse() }), null);
+});
+
 test("truth keys require complete noncontradictory coverage, including an all-false key", () => {
   assert.deepEqual(readTruthStatementKey("**Đáp án:**\n*- A, B đúng*\n*- C, D sai*", 4), [0, 1]);
   assert.deepEqual(readTruthStatementKey("A, B sai", 2), []);

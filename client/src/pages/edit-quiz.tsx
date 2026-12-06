@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MathText } from "@/components/formatted-text";
+import { hasMarkdownTable, MathText, QuizText } from "@/components/formatted-text";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -161,13 +161,17 @@ export default function EditQuizPage() {
 
   const handleOptionChange = (questionIndex: number, optionIndex: number, value: string) => {
     const updated = [...questions];
-    const options = [...(updated[questionIndex].options || [])];
-    if (updated[questionIndex].type === "selection") {
-      const correct = parseSelectionAnswer(updated[questionIndex].correctAnswer);
-      updated[questionIndex] = { ...updated[questionIndex], correctAnswer: encodeSelectionAnswer(correct.map(option => option === options[optionIndex] ? value : option)) };
+    const question = updated[questionIndex];
+    const options = [...(question.options || [])];
+    const previousOption = options[optionIndex];
+    let { correctAnswer } = question;
+    if (question.type === "selection" && correctAnswer) {
+      correctAnswer = encodeSelectionAnswer(parseSelectionAnswer(correctAnswer).map(option => option === previousOption ? value : option));
+    } else if (question.type === "multiple_choice" && correctAnswer === previousOption) {
+      correctAnswer = value;
     }
     options[optionIndex] = value;
-    updated[questionIndex] = { ...updated[questionIndex], options };
+    updated[questionIndex] = { ...question, options, correctAnswer };
     setQuestions(updated);
   };
 
@@ -181,12 +185,16 @@ export default function EditQuizPage() {
 
   const removeOption = (questionIndex: number, optionIndex: number) => {
     const updated = [...questions];
-    const options = [...(updated[questionIndex].options || [])];
-    if (updated[questionIndex].type === "selection") {
-      updated[questionIndex] = { ...updated[questionIndex], correctAnswer: encodeSelectionAnswer(parseSelectionAnswer(updated[questionIndex].correctAnswer).filter(option => option !== options[optionIndex])) };
+    const question = updated[questionIndex];
+    const options = [...(question.options || [])];
+    let { correctAnswer } = question;
+    if (question.type === "selection" && correctAnswer) {
+      correctAnswer = encodeSelectionAnswer(parseSelectionAnswer(correctAnswer).filter(option => option !== options[optionIndex]));
+    } else if (question.type === "multiple_choice" && correctAnswer === options[optionIndex]) {
+      correctAnswer = "";
     }
     options.splice(optionIndex, 1);
-    updated[questionIndex] = { ...updated[questionIndex], options };
+    updated[questionIndex] = { ...question, options, correctAnswer };
     setQuestions(updated);
   };
 
@@ -782,6 +790,12 @@ export default function EditQuizPage() {
                                 {question.importReview && (
                                   <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 space-y-3">
                                     <p className="text-sm font-medium">{question.importReview.sourceLabel}: {question.importReview.reason}</p>
+                                    {question.importReview.modelDraft && (
+                                      <div className="space-y-1 text-sm">
+                                        <p>{t("editQuiz.modelReviewDraft")}</p>
+                                        {question.importReview.modelDraft.uncertainty && <p>{question.importReview.modelDraft.uncertainty}</p>}
+                                      </div>
+                                    )}
                                     <details>
                                       <summary className="cursor-pointer text-sm font-medium">{t("editQuiz.originalText")}</summary>
                                       <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm">{question.importReview.sourceText}</pre>
@@ -792,7 +806,11 @@ export default function EditQuizPage() {
                                     ) : question.type === "selection" ? (
                                       <div className="space-y-2">
                                         <p className="text-sm">{t("editQuiz.selectAllHelp")}</p>
-                                        {question.selectionMode === "truth_statements" && <Button size="sm" variant="outline" onClick={() => handleQuestionChange(index, "correctAnswer", "[]")}>{t("editQuiz.noTrueStatements")}</Button>}
+                                        {question.selectionMode === "truth_statements" && (
+                                          <Button size="sm" variant={question.correctAnswer === "[]" ? "secondary" : "outline"} aria-pressed={question.correctAnswer === "[]"} onClick={() => handleQuestionChange(index, "correctAnswer", "[]")}>
+                                            {t("editQuiz.noTrueStatements")}
+                                          </Button>
+                                        )}
                                       </div>
                                     ) : (
                                       <select id={`review-answer-${index}`} className="w-full rounded-md border bg-background p-2 text-sm" value={question.correctAnswer} onChange={(event) => handleQuestionChange(index, "correctAnswer", event.target.value)}>
@@ -851,7 +869,7 @@ export default function EditQuizPage() {
                                         className="px-3 py-2 rounded-md border bg-green-500/10 border-green-500/30 text-sm"
                                         data-testid={`text-answer-${index}`}
                                       >
-                                        <MathText content={question.correctAnswer} />
+                                        <QuizText content={question.correctAnswer} />
                                         <span className="ml-2 text-xs text-green-600 dark:text-green-400">({t('editQuiz.cannotBeEdited')})</span>
                                       </div>
                                     </div>
@@ -866,6 +884,12 @@ export default function EditQuizPage() {
                                     className="min-h-[80px]"
                                     data-testid={`input-question-${index}`}
                                   />
+                                  {hasMarkdownTable(question.question) && (
+                                    <div className="min-w-0 space-y-2 rounded-md border bg-muted/30 p-3">
+                                      <span className="text-xs text-muted-foreground">{t("common.preview")}</span>
+                                      <QuizText content={question.question} className="text-sm" />
+                                    </div>
+                                  )}
                                 </div>
 
                                 <div className="space-y-2">
@@ -929,16 +953,21 @@ export default function EditQuizPage() {
                                             {String.fromCharCode(65 + optIndex)}
                                           </div>
                                           <div 
-                                            className={`flex-1 px-3 py-2 rounded-md border text-sm ${
+                                            className={`min-w-0 flex-1 px-3 py-2 rounded-md border text-sm ${
                                               isCorrectOption(option, question) 
                                                 ? "bg-green-500/10 border-green-500/30" 
                                                 : "bg-muted/50 border-border"
                                             }`}
                                             data-testid={`text-option-${index}-${optIndex}`}
                                           >
-                                            {(question.importReview || question.type === "selection") ? <Input aria-label={`Question ${index + 1} option ${optIndex + 1}`} value={option} onChange={(event) => handleOptionChange(index, optIndex, event.target.value)} /> : <MathText content={option} />}
+                                            {(question.importReview || question.type === "selection") ? (
+                                              <div className="space-y-2">
+                                                <Textarea rows={1} className="min-h-9" aria-label={`Question ${index + 1} option ${optIndex + 1}`} value={option} onChange={(event) => handleOptionChange(index, optIndex, event.target.value)} />
+                                                {hasMarkdownTable(option) && <QuizText content={option} />}
+                                              </div>
+                                            ) : <QuizText content={option} />}
                                             {isCorrectOption(option, question) && (
-                                              <span className="ml-2 text-xs text-green-600 dark:text-green-400">({t('common.correct')})</span>
+                                              <span className="ml-2 text-xs text-green-600 dark:text-green-400">({t(question.importReview ? "editQuiz.selectedForReview" : "common.correct")})</span>
                                             )}
                                           </div>
                                           <div className="flex gap-1">
@@ -992,6 +1021,11 @@ export default function EditQuizPage() {
                                     className="min-h-[60px]"
                                     data-testid={`input-explanation-${index}`}
                                   />
+                                  {question.explanation && hasMarkdownTable(question.explanation) && (
+                                    <div className="min-w-0 rounded-md border bg-muted/30 p-3 text-sm">
+                                      <QuizText content={question.explanation} />
+                                    </div>
+                                  )}
                                 </div>
                               </CardContent>
                             </motion.div>
@@ -1060,13 +1094,16 @@ export default function EditQuizPage() {
                         exit={{ opacity: 0, x: -20 }}
                         className="space-y-4"
                       >
+                        {questions[previewIndex].importReview?.modelDraft && (
+                          <p className="text-sm text-muted-foreground">{t("editQuiz.modelReviewDraft")}</p>
+                        )}
                         <div className="flex items-start gap-3">
                           <Badge variant={getTypeBadgeVariant(questions[previewIndex].type)}>
                             {getTypeLabel(questions[previewIndex].type)}
                           </Badge>
-                          <h3 className="text-lg font-medium flex-1">
-                            <MathText content={questions[previewIndex].question} />
-                          </h3>
+                          <div className="min-w-0 flex-1 text-lg font-medium">
+                            <QuizText content={questions[previewIndex].question} />
+                          </div>
                         </div>
                         
                         {questions[previewIndex].imageUrl && (
@@ -1090,12 +1127,15 @@ export default function EditQuizPage() {
                                     : "border-border"
                                 }`}
                               >
-                                <MathText content={option} />
+                                <QuizText content={option} />
                                 {isCorrectOption(option, questions[previewIndex]) && (
-                                  <Badge variant="outline" className="ml-2 text-green-600">{t('common.correct')}</Badge>
+                                  <Badge variant="outline" className="ml-2 text-green-600">{t(questions[previewIndex].importReview ? "editQuiz.selectedForReview" : "common.correct")}</Badge>
                                 )}
                               </div>
                             ))}
+                            {questions[previewIndex].importReview && questions[previewIndex].selectionMode === "truth_statements" && questions[previewIndex].correctAnswer === "[]" && (
+                              <p className="text-sm text-muted-foreground">{t("editQuiz.noTrueStatements")}</p>
+                            )}
                           </div>
                         )}
                         
@@ -1112,7 +1152,7 @@ export default function EditQuizPage() {
                               >
                                 {option}
                                 {isCorrectOption(option, questions[previewIndex]) && (
-                                  <Badge variant="outline" className="ml-2 text-green-600">{t('common.correct')}</Badge>
+                                  <Badge variant="outline" className="ml-2 text-green-600">{t(questions[previewIndex].importReview ? "editQuiz.selectedForReview" : "common.correct")}</Badge>
                                 )}
                               </div>
                             ))}
@@ -1121,17 +1161,15 @@ export default function EditQuizPage() {
                         
                         {questions[previewIndex].type === "short_answer" && (
                           <div className="ml-8 p-3 rounded-lg border border-green-500 bg-green-500/10">
-                            <span className="text-sm text-muted-foreground">{t('quizResults.correctAnswer')}: </span>
-                            <MathText content={questions[previewIndex].correctAnswer} />
+                            <span className="text-sm text-muted-foreground">{t(questions[previewIndex].importReview ? "editQuiz.answerForReview" : "quizResults.correctAnswer")}: </span>
+                            <QuizText content={questions[previewIndex].correctAnswer} />
                           </div>
                         )}
                         
                         {questions[previewIndex].explanation && (
                           <div className="ml-8 p-3 rounded-lg bg-muted/50">
                             <span className="text-sm font-medium">{t('quizPlayer.explanation')}: </span>
-                            <span className="text-sm text-muted-foreground">
-                              <MathText content={questions[previewIndex].explanation} />
-                            </span>
+                            <QuizText content={questions[previewIndex].explanation} className="text-sm text-muted-foreground" />
                           </div>
                         )}
                       </motion.div>
@@ -1189,9 +1227,9 @@ export default function EditQuizPage() {
                 <p className="mb-3">{t('editQuiz.aiReviseDesc')}</p>
                 {reviseDialogIndex !== null && (
                   <div className="text-left">
-                    <p className="text-sm font-medium text-foreground mb-3">
-                      <MathText content={questions[reviseDialogIndex]?.question || ""} />
-                    </p>
+                    <div className="mb-3 min-w-0 text-sm font-medium text-foreground">
+                      <QuizText content={questions[reviseDialogIndex]?.question || ""} />
+                    </div>
                     {questions[reviseDialogIndex]?.type === "short_answer" ? (
                       <Input
                         value={reviseSelectedAnswer}
@@ -1208,7 +1246,7 @@ export default function EditQuizPage() {
                             const correct = parseSelectionAnswer(reviseSelectedAnswer);
                             setReviseSelectedAnswer(encodeSelectionAnswer(checked ? [...correct, option] : correct.filter(answer => answer !== option)));
                           }} />
-                          <MathText content={option} />
+                          <QuizText content={option} inControl />
                         </label>)}
                       </div>
                     ) : (
@@ -1228,7 +1266,7 @@ export default function EditQuizPage() {
                             data-testid={`label-revise-option-${i}`}
                           >
                             <RadioGroupItem value={option} />
-                            <MathText content={option} className="text-sm text-foreground" />
+                            <QuizText content={option} className="min-w-0 text-sm text-foreground" inControl />
                           </label>
                         ))}
                       </RadioGroup>
