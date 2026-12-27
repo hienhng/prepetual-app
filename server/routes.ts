@@ -1,6 +1,7 @@
 import { createQuizChatHandler } from "./quiz-chat.js";
 import { createChatRequestSchema } from "../shared/create-chat.js";
 import { prepareCreateChatGrounding } from "./create-chat-grounding.js";
+import { createChatEventStream } from "./create-chat-stream.js";
 import { loadLearnerContext } from "./learner-context.js";
 import { CreateChatConfigurationError, CreateChatResponseError, respondToCreateChat } from "./openai.js";
 import { createDailyRevisionHandler } from "./daily-revision.js";
@@ -16,7 +17,7 @@ import { createServer, type Server } from "http";
 import { createGenerationTiming } from "./generation-timing.js";
 import { QuizImportError } from "./quiz-import.js";
 import { confirmImportedQuestion, getPendingImportQuestions } from "../shared/import-review.js";
-import { transcribeExamImage, verifyExamPageTranscription, verifyExamImageTranscription } from "./openai.js";
+import { transcribeExamImage, verifyExamPageTranscription, verifyExamImageTranscription, inferExamImageOrder } from "./openai.js";
 import { prepareExamImageSource } from "./exam-image-source.js";
 import type { ImportSourceCheck } from "./quiz-import.js";
 import { prepareQuizSource } from "./quiz-source-preparation.js";
@@ -1154,21 +1155,23 @@ export async function registerRoutes(
       // Read every image before counting questions. Never accept a partial transcript.
       let textForImport = text;
       let sourceUsesVisionTranscription = false;
-      const importImages = [...new Set([...(documentImages || []), ...(sourceImageUrl ? [sourceImageUrl] : [])])];
+      let importImages = [...new Set([...(documentImages || []), ...(sourceImageUrl ? [sourceImageUrl] : [])])];
       let sourceChecks: ImportSourceCheck[] | undefined;
       if (importImages.length > 0) {
         if (text === "[Images uploaded - AI will analyze visually]" || text.length < 50) {
           const source = await prepareExamImageSource(importImages, {
             transcribe: transcribeExamImage,
             verify: verifyExamImageTranscription,
+            inferOrder: inferExamImageOrder,
           });
           textForImport = source.text;
           sourceChecks = source.sourceChecks;
+          importImages = source.orderedImages;
           sourceUsesVisionTranscription = true;
         }
       }
 
-      if (textForImport.length < 50) {
+      if (textForImport.length < 50 && !sourceChecks?.length) {
         return res.status(400).json({
           message: "Text content is too short. Please upload a document with quiz questions.",
         });
@@ -1186,7 +1189,7 @@ export async function registerRoutes(
         title,
         sourceText: sourceUsesVisionTranscription ? markInternalImageAnalysisText(textForImport) : textForImport,
         sourceImageUrl: sourceImageUrl || null,
-        sourceImages: Array.isArray(documentImages) ? documentImages : null,
+        sourceImages: Array.isArray(documentImages) ? importImages.filter(image => documentImages.includes(image)) : null,
         questions,
         difficulty: "medium",
         category,
@@ -1622,7 +1625,10 @@ IMPORTANT NOTE:
       if (questions !== undefined) updates.questions = preserveVerifiedQuizQuestions(questions, existingQuiz.questions);
       if (category !== undefined) updates.category = category;
       if (isPublic !== undefined) updates.isPublic = isPublic ? 1 : 0;
-      if (pendingImports.length) updates.isPublic = 0;
+      if (pendingImports.length) {
+        updates.isPublic = 0;
+        updates.isLinkShared = false;
+      }
       if (folderId !== undefined) updates.folderId = folderId;
       if (lecture !== undefined) updates.lecture = lecture;
 
@@ -1862,6 +1868,28 @@ IMPORTANT NOTE:
       });
     } catch (error) {
       res.status(500).json({ message: "Failed to get result details" });
+    }
+  });
+
+  app.put("/api/quiz/:id/share", isAuthenticated, async (req: any, res) => {
+    try {
+      const quiz = await storage.getQuiz(req.params.id);
+      if (!quiz) {
+        return res.status(404).json({ message: "Quiz not found" });
+      }
+      if (!canManageQuiz(quiz, req.user.claims.sub)) {
+        return res.status(403).json({ message: "Only the quiz owner can enable link sharing" });
+      }
+      if (getPendingImportQuestions(quiz.questions).length) {
+        return res.status(409).json({ message: "Confirm the flagged imported questions before sharing this quiz.", code: "IMPORT_REVIEW_REQUIRED" });
+      }
+      if (!quiz.isLinkShared && !await storage.updateQuiz(quiz.id, { isLinkShared: true })) {
+        return res.status(404).json({ message: "Quiz not found" });
+      }
+      res.sendStatus(204);
+    } catch (error) {
+      console.error("Failed to enable quiz link sharing:", error);
+      res.status(500).json({ message: "Failed to enable quiz link sharing" });
     }
   });
 
@@ -2558,26 +2586,40 @@ If the question and study material are in a non-English language, respond with t
     if (!request.success) return res.status(400).json({ message: "Invalid chat message or history." });
     const userId = (req as typeof req & { user?: { claims?: { sub?: string } } }).user?.claims?.sub;
     if (!userId) return res.status(401).json({ message: "Unauthorized" });
+    const stream = req.accepts(["json", "text/event-stream"]) === "text/event-stream" ? createChatEventStream(res) : undefined;
+    const fail = (status: number, message: string) => {
+      if (stream && res.headersSent) return stream.finish({ type: "error", message });
+      return res.status(status).json({ message });
+    };
     try {
       const [grounding, learnerContext] = await Promise.all([
         prepareCreateChatGrounding(userId, request.data, { indexRagSource, retrieveRagContext }),
         request.data.message.trim() ? loadLearnerContext(storage, userId) : undefined,
       ]);
-      res.json(await respondToCreateChat(request.data, grounding, learnerContext, query => storage.getLearnerHistory(userId, query)));
+      stream?.signal.throwIfAborted();
+      const reply = await respondToCreateChat(request.data, grounding, learnerContext, query => storage.getLearnerHistory(userId, query), stream);
+      if (stream) stream.finish({ type: "complete", reply });
+      else res.json(reply);
     } catch (error) {
+      if (stream?.signal.aborted || res.destroyed) return;
       if (error instanceof CreateChatConfigurationError) {
         console.error("Create chat reply failed:", error.message);
-        return res.status(503).json({ message: "Prepal AI text chat needs a Gemini chat API key to be configured." });
+        return fail(503, "Prepal AI text chat needs a Gemini or OpenRouter API key to be configured.");
       }
       const providerError = error instanceof OpenAI.APIError ? error : undefined;
       const reason = error instanceof Error ? error.constructor.name : "Unknown error";
       console.error("Create chat reply failed:", error instanceof CreateChatResponseError ? error.message : reason, providerError?.status ?? "");
-      if (providerError?.status === 429) {
-        const retryAfter = providerError.headers?.get("retry-after");
-        if (retryAfter) res.setHeader("Retry-After", retryAfter);
-        return res.status(429).json({ message: "Prepal AI’s model provider reached its rate limit. Please try again later." });
+      if (providerError?.status === 402) {
+        return fail(402, "Prepal AI’s model provider reached its credit or spending limit. Please try again later.");
       }
-      res.status(502).json({ message: "Prepal AI couldn't respond. Please try again." });
+      if (providerError?.status === 429 || providerError?.status === 503) {
+        const retryAfter = providerError.headers?.get("retry-after");
+        if (retryAfter && !res.headersSent) res.setHeader("Retry-After", retryAfter);
+        return providerError.status === 429
+          ? fail(429, "Prepal AI’s model provider reached its rate limit. Please try again later.")
+          : fail(503, "Prepal AI’s model is temporarily unavailable. Please try again later.");
+      }
+      fail(502, "Prepal AI couldn't respond. Please try again.");
     }
   });
 

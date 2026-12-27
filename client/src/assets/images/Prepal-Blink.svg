@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="36 39 184 184" width="512" height="512" role="img" aria-labelledby="prepal-title prepal-description">
+  <title id="prepal-title">Prepal</title>
+  <desc id="prepal-description">A golden chat bubble looks straight ahead and blinks.</desc>
+  <style>
+    .prepal-rest { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .prepal-motion { display: none; }
+      .prepal-rest { display: inline; }
+    }
+  </style>
+
+  <path id="bubble" fill="#FFC000" d="M84 48H172C195.5 48 212 64.8 212 87V163C212 185.5 195.5 201 172 201H140L130.7 211.1Q127.9 214.3 125.2 211.2L116 201H84C60.5 201 42 185.5 42 163V87C42 64.8 60.5 48 84 48Z"/>
+  <path id="spark" fill="#FFFEFA" d="M128 160Q130.7 170.5 142 174Q130.7 177.5 128 188Q125.3 177.5 114 174Q125.3 170.5 128 160Z"/>
+
+  <path id="brows" d="M 87 83 Q 98 78 109 83 M 147 83 Q 158 78 169 83" stroke="#19183A" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+  <path id="mouth" d="M 112 136 Q 128 143 150 131" stroke="#19183A" stroke-width="7.5" stroke-linecap="round" fill="none"/>
+
+  <g class="prepal-motion" fill="#19183A">
+    <rect id="left-eye-motion" x="86" y="89" width="24" height="34" rx="12">
+      <animate attributeName="y" dur="2.8s" repeatCount="indefinite" calcMode="spline"
+        keyTimes="0;0.375;0.4;0.425;0.4393;0.4679;0.5036;1"
+        keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1"
+        values="89;89;94.5;103.5;103.5;94.5;89;89"/>
+      <animate attributeName="height" dur="2.8s" repeatCount="indefinite" calcMode="spline"
+        keyTimes="0;0.375;0.4;0.425;0.4393;0.4679;0.5036;1"
+        keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1"
+        values="34;34;23;5;5;23;34;34"/>
+    </rect>
+    <rect id="right-eye-motion" x="146" y="89" width="24" height="34" rx="12">
+      <animate attributeName="y" dur="2.8s" repeatCount="indefinite" calcMode="spline"
+        keyTimes="0;0.375;0.4;0.425;0.4393;0.4679;0.5036;1"
+        keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1"
+        values="89;89;94.5;103.5;103.5;94.5;89;89"/>
+      <animate attributeName="height" dur="2.8s" repeatCount="indefinite" calcMode="spline"
+        keyTimes="0;0.375;0.4;0.425;0.4393;0.4679;0.5036;1"
+        keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1"
+        values="34;34;23;5;5;23;34;34"/>
+    </rect>
+  </g>
+
+  <g class="prepal-rest" fill="#19183A">
+    <rect id="left-eye" x="86" y="89" width="24" height="34" rx="12"/>
+    <rect id="right-eye" x="146" y="89" width="24" height="34" rx="12"/>
+  </g>
+</svg>

@@ -61,7 +61,7 @@ export const mathChartDataSchema = z.union([
   }),
 ]);
 export type MathChartData = z.infer<typeof mathChartDataSchema>;
-export type PythonMathChart = Extract<z.infer<typeof mathChartSpecSchema>, { kind: "function" | "grouped-bar" }>;
+export type MathChartSpec = z.infer<typeof mathChartSpecSchema>;
 
 export function hasMathChartFence(content: string) {
   return /^ {0,3}(?:`{3,}|~{3,})[ \t]*math-chart(?:\s|$)/m.test(content);

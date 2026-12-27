@@ -6,13 +6,15 @@ export interface PdfTextBlock {
   width: number;
   height: number;
   source: "selectable" | "transcription";
+  formattedText?: string;
 }
 
 /** Group spatially adjacent fragments, then read columns within full-width
  * heading bands. Retain coordinates so layout decisions can be inspected. */
 export function buildPdfTextBlocks(items: any[], pageNumber: number, pageWidth: number): PdfTextBlock[] {
   const fragments = items.filter(item => typeof item?.str === "string" && item.str.trim()).map(item => ({
-    text: item.str as string, x: Number(item.transform?.[4]) || 0, y: Number(item.transform?.[5]) || 0,
+    text: item.str as string, formattedText: item.formattedText as string | undefined,
+    x: Number(item.transform?.[4]) || 0, y: Number(item.transform?.[5]) || 0,
     width: Math.abs(Number(item.width) || 0), height: Math.abs(Number(item.height) || 12),
   })).sort((a, b) => b.y - a.y || a.x - b.x);
   const rows: typeof fragments[] = [];
@@ -36,7 +38,11 @@ export function buildPdfTextBlocks(items: any[], pageNumber: number, pageWidth: 
         blocks.push(block);
       } else {
         const gap = part.x - (block.x + block.width);
-        block.text += `${gap > part.height * 0.15 ? " " : ""}${part.text}`;
+        const separator = gap > part.height * 0.15 ? " " : "";
+        if (block.formattedText || part.formattedText) {
+          block.formattedText = `${block.formattedText ?? block.text}${separator}${part.formattedText ?? part.text}`;
+        }
+        block.text += separator + part.text;
         block.width = Math.max(block.width, part.x + part.width - block.x);
         block.height = Math.max(block.height, part.height);
       }

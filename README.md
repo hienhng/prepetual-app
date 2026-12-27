@@ -77,7 +77,7 @@
 
 Uploads report background processing progress, and quiz generation streams progress through Server-Sent Events (SSE). Image processing combines AI transcription with English and Vietnamese OCR.
 
-Prepal AI displays function curves, line charts, scatter plots, and bar charts in chat. D3 renders the graphs. For function sampling or grouped calculations, the browser downloads Pyodide and the required NumPy or pandas packages on demand.
+Prepal AI displays function curves, line charts, scatter plots, and bar charts in chat. The browser samples functions and groups data locally, and D3 renders the graphs.
 
 </details>
 
@@ -202,7 +202,8 @@ Open [localhost:5000](http://localhost:5000). Express serves both the API and th
 | `AI_EMBEDDING_BASE_URL` | Embedding endpoint; defaults to `https://api.openai.com/v1`. |
 | `AI_EMBEDDING_MODEL` | Embedding model; defaults to `text-embedding-3-small`. Must support 1,536 output dimensions. |
 | `GEMINI_CHAT_API_KEY` | Dedicated Gemini credential required for Prepal AI text chat. |
-| `GEMINI_CHAT_MODEL` | Default Gemini model for Prepal AI text chat. Defaults to `gemini-3.5-flash-lite`. Users can select the Gemini 4 Hydrogen trial per conversation in Chat Settings. |
+| `GEMINI_CHAT_MODEL` | Default Gemini model for Prepal AI text chat. Defaults to `gemini-3.5-flash-lite`. |
+| `OPENROUTER_API_KEY` | Optional server-side key for automatic text chat fallback when Gemini is unavailable or rate-limited. The fallback uses `google/gemini-3.5-flash-lite`. |
 | `GOOGLE_CLIENT_ID` | Enables Google sign-in. The current ID-token flow does not use a Google client secret. |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Gmail sender credentials for verification, password resets, and other email features. Required for email delivery in production; development logs email details when credentials are absent. |
 | `YOUTUBE_TRANSCRIPT_API_KEY` | Optional external YouTube transcript service key. |

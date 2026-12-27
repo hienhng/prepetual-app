@@ -87,7 +87,7 @@ function EmptyState() {
         animate={{ y: [0, -8, 0] }}
         transition={{ duration: 2.5, repeat: Infinity }}
       >
-        <AskPipIcon size={64} className="rounded-lg" />
+        <AskPipIcon size={64} variant="wink" className="rounded-lg" />
       </motion.div>
       <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
         {t("chatbot.welcome")}
@@ -339,6 +339,8 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
   };
 
   const currentQuestion = questions[currentQuestionIndex];
+  const isReplyPending = isLoading || regeneratingId !== null;
+  const idleReplyId = isReplyPending ? undefined : messages.at(-1)?.id;
   
   const filteredMessages = searchQuery.trim() 
     ? messages.filter(m => m.content.toLowerCase().includes(searchQuery.toLowerCase()))
@@ -374,9 +376,6 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
       <div className="shrink-0 px-5 py-4 border-b border-border/70">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl">
-              <AskPipIcon size={28} />
-            </div>
             <div className="text-left">
               <h2 className="text-sm font-semibold tracking-tight text-foreground">{t("quizPlayer.askPip")}</h2>
             </div>
@@ -453,7 +452,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
         ) : filteredMessages.length === 0 ? (
           <div className="flex flex-col items-start gap-6 pt-7 pb-4">
             <div className="w-14 h-14 rounded-2xl flex items-center justify-center">
-              <AskPipIcon size={38} />
+              <AskPipIcon size={38} variant="idle" />
             </div>
             <div>
               <p className="text-2xl font-semibold tracking-tight text-foreground">{t("chatbot.workThrough")}</p>
@@ -490,9 +489,11 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
                   className={`flex gap-2 ${message.role === "user" ? "justify-end" : "justify-start"}`}
                 >
                   {message.role === "assistant" && (
-                    <div className="flex-shrink-0 w-6 h-6 rounded-md overflow-hidden flex items-center justify-center">
-                      <AskPipIcon size={40} />
-                    </div>
+                    <AskPipIcon
+                      size={36}
+                      variant={regeneratingId === message.id ? "thinking" : idleReplyId === message.id ? "idle" : "blink"}
+                      className="shrink-0 self-start"
+                    />
                   )}
                   
                   <div
@@ -552,9 +553,7 @@ export function QuizChatbot({ quizId, quizTitle, questions, currentQuestionIndex
                 animate={{ opacity: 1, y: 0 }}
                 className="flex gap-2 justify-start items-start"
               >
-                <div className="flex-shrink-0 w-6 h-6 rounded-md overflow-hidden bg-primary/10 flex items-center justify-center">
-                  <AskPipIcon size={20} />
-                </div>
+                <AskPipIcon size={36} variant="thinking" className="shrink-0 rounded-md" />
                 <div className="bg-slate-100 dark:bg-slate-800 rounded-lg px-3 py-2">
                   <TypingIndicator />
                 </div>

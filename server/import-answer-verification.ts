@@ -88,8 +88,8 @@ function checkedAnswer(response: Response, item: ImportAnswerItem): Answer | und
   return answer;
 }
 
-/** One targeted retry per channel and item. Rechecks are independent: neither
- * model sees the other's proposed answer, and source layout is never modified. */
+/** Check answers independently and allow one targeted retry per channel for
+ * objective items. Written answers without verification are graded on submission. */
 export async function verifyImportAnswersWithRetry(
   prompt: string,
   items: ImportAnswerItem[],
@@ -100,15 +100,22 @@ export async function verifyImportAnswersWithRetry(
     catch { return {}; }
   };
   const reasoning = await attempt(prompt, false);
-  const visual = await attempt(prompt, true);
+  const prefix = prompt.slice(0, prompt.lastIndexOf("\nITEMS:\n"));
+  const initialAnswers = new Map(items.map(item => [item.sourceId, checkedAnswer(reasoning, item)]));
+  const visualItems = items.filter(item => item.type !== "short_answer" || initialAnswers.get(item.sourceId)?.verified === true);
+  const visualPrompt = visualItems.length === items.length ? prompt : `${prefix}\nITEMS:\n${JSON.stringify(visualItems)}`;
+  const visual = visualItems.length ? await attempt(visualPrompt, true) : {};
   const types = new Map(items.map(item => [item.sourceId, item.type]));
   const answers: Answer[] = [];
-  const prefix = prompt.slice(0, prompt.lastIndexOf("\nITEMS:\n"));
   for (const item of items) {
-    let first = checkedAnswer(reasoning, item);
+    let first = initialAnswers.get(item.sourceId);
+    if (item.type === "short_answer" && first?.verified !== true) {
+      if (first) answers.push(first);
+      continue;
+    }
     let second = checkedAnswer(visual, item);
     const agrees = () => first?.verified === true && second?.verified === true && answerKey(first, item.type) === answerKey(second, item.type);
-    if (!agrees()) {
+    if (item.type !== "short_answer" && !agrees()) {
       const retryPrompt = `${prefix}\nAUTOMATIC TARGETED RECHECK: An earlier check was incomplete, malformed, uncertain, or inconsistent. Solve this one item afresh using the original source, context, images when supplied, and an explicit answer key when present. Check EVERY alternative and explain the decisive reasoning. Do not infer correctness from a previous model answer. Preserve the exact sourceId and return exactly one answer with a nonempty solution and the response fields required by its type. If the source is incomplete, alternatives remain ambiguous, or a fact cannot be established, return verified:false with a reason; never guess.\nITEMS:\n${JSON.stringify([item])}`;
       // For incomplete output, retain the other channel's already valid answer.
       // Retry uncertain checks; disagreement requires a fresh check in both.
@@ -118,7 +125,9 @@ export async function verifyImportAnswersWithRetry(
     }
     const result = reconcileImportAnswerChecks(
       { answers: [first || { sourceId: item.sourceId, verified: false, reason: "The answer response remained incomplete or malformed after an automatic retry." }] },
-      { answers: [second || { sourceId: item.sourceId, verified: false, reason: "The independent visual answer response remained incomplete or malformed after an automatic retry." }] },
+      { answers: [second || { sourceId: item.sourceId, verified: false, reason: item.type === "short_answer"
+        ? "The independent visual answer could not be verified."
+        : "The independent visual answer response remained incomplete or malformed after an automatic retry." }] },
       types,
     );
     answers.push(...records(result.answers));

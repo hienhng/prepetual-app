@@ -1,7 +1,7 @@
 import { parseSelectionAnswer, encodeSelectionAnswer, isCorrectOption, formatAnswer } from "@shared/selection-answer";
 import { useState, useMemo, useEffect, useRef, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Check, X, ArrowRight, ArrowLeft, Loader2, Sparkles, CheckCheck, RotateCcw, Zap, Trophy, Target, ChevronUp, ChevronDown, Star, Flame, BadgeCheck, Bookmark, BookCheck, Lock, CircleCheck, CircleCheckBig, MessageCircle, Lightbulb, AlertCircle, ZoomIn, FileImage, FileText, ChevronLeft, ChevronRight, Image, Flag, AlertTriangle, Clock, Eye, EyeOff, MessageCircleQuestion, Square, SquareCheck, Circle, } from "lucide-react";
+import { Check, X, ArrowRight, ArrowLeft, Loader2, Sparkles, CheckCheck, RotateCcw, Zap, Trophy, Target, ChevronUp, ChevronDown, Flame, BadgeCheck, Bookmark, BookCheck, Lock, CircleCheck, CircleCheckBig, MessageCircle, Lightbulb, AlertCircle, ZoomIn, FileImage, FileText, ChevronLeft, ChevronRight, Image, Flag, AlertTriangle, Clock, Eye, EyeOff, MessageCircleQuestion, Square, SquareCheck, Circle, } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,7 @@ import { IMAGE_ANALYSIS_DISPLAY_TEXT, IMAGE_ANALYSIS_SOURCE_MARKER, type Questio
 import confetti from "canvas-confetti";
 import { QuizChatbot } from "@/components/quiz-chatbot";
 import AskPipIcon from "@/components/ui/ask-pip-icon";
+import { pickPrepalReaction, PrepalAnswerReaction, type PrepalReaction } from "@/components/prepal-answer-reaction";
 import { hasMarkdownTable, MathText, QuizText } from "@/components/formatted-text";
 import { answersMatch, hasJudgedShortAnswer, isAnswerCorrect, normalizeTrueFalseAnswer } from "@shared/answer-grading";
 import { fetchJudgedShortAnswer, fetchVerifiedQuizFeedback, getQuestionFeedbackSignature, getQuizOptionExplanation } from "@/lib/verified-quiz-feedback";
@@ -110,7 +111,8 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [shortAnswerInput, setShortAnswerInput] = useState("");
   const [correctStreak, setCorrectStreak] = useState(0);
-  const [feedbackMessages, setFeedbackMessages] = useState<Record<string, { message: string; streakAtTime: number }>>({}); 
+  const [feedbackMessages, setFeedbackMessages] = useState<Record<string, { message: string; reaction: PrepalReaction }>>({});
+  const lastReaction = useRef<PrepalReaction>();
   const [showQuestionNav, setShowQuestionNav] = useState(false);
   const [showChatbot, setShowChatbot] = useState(false);
   const chatbotPanelRef = useRef<HTMLDivElement>(null);
@@ -421,9 +423,11 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
       message = getRandomMessage("incorrect", t);
     }
 
+    const reaction = pickPrepalReaction(correct, lastReaction.current);
+    lastReaction.current = reaction;
     setFeedbackMessages(prev => ({
       ...prev,
-      [qSnap.id]: { message, streakAtTime: correct ? newStreak : 0 }
+      [qSnap.id]: { message, reaction }
     }));
 
     if (qSnap.isRetry) {
@@ -770,24 +774,16 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
     const isCorrect = isCorrectAnswer(selectedAnswer, currentQuestion);
 
     return (
-      <motion.div
-        initial={{ opacity: 0, y: 10, scale: 0.95 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ type: "spring", stiffness: 300, damping: 25 }}
-        className={`mt-6 p-4 rounded-2xl border-2 flex items-center gap-3 overflow-hidden relative ${
+      <div
+        className={`mt-6 px-4 py-3 sm:px-5 rounded-2xl border-2 flex items-center gap-3 sm:gap-4 motion-safe:animate-in motion-safe:fade-in ${
           isCorrect 
             ? "bg-green-500/10 border-green-500/20 text-green-700 dark:text-green-400 shadow-sm shadow-green-500/5" 
             : "bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-400 shadow-sm shadow-red-500/5"
         }`}
       >
-        <div className={`absolute inset-0 opacity-10 bg-gradient-to-r ${isCorrect ? "from-green-500/0 via-green-500 to-green-500/0" : "from-red-500/0 via-red-500 to-red-500/0"} animate-scan-horizontal`} style={{ animationDuration: '3s' }} />
-        
-        <div className={`p-2 rounded-xl ${isCorrect ? "bg-green-500/20" : "bg-red-500/20"}`}>
-          {isCorrect ? <Star className="h-5 w-5" /> : <Lightbulb className="h-5 w-5" />}
-        </div>
-        
-        <div className="flex-1">
-          <p className="font-bold text-lg tracking-tight leading-none mb-0.5">{feedback.message}</p>
+        <PrepalAnswerReaction reaction={feedback.reaction} />
+        <div className="min-w-0 flex-1">
+          <p className="font-bold text-lg tracking-tight leading-tight mb-0.5">{feedback.message}</p>
           <p className="text-sm opacity-80 font-medium">
             {isCorrect ? t('quizPlayer.doingGreat') : t('quizPlayer.keepGoing')}
           </p>
@@ -795,7 +791,7 @@ export function QuizPlayer({ header }: { header?: ReactNode }) {
             <QuizText className="mt-2 block text-sm" content={getWrongAnswerExplanation(selectedAnswer)!} />
           )}
         </div>
-      </motion.div>
+      </div>
     );
   };
 

@@ -6,9 +6,12 @@ export function preserveVerifiedQuizQuestions(questions: Question[], originals: 
   const saved = new Map(originals.map(question => [question.id, question]));
   return questions.map(question => {
     const original = saved.get(question.id);
-    if (original && !question.importReview && hasPreparedQuestionFeedback(original) &&
-        getQuestionFeedbackSignature(original) === getQuestionFeedbackSignature(question)) return original;
-    const { feedbackVerification: _untrusted, ...candidate } = question;
+    const { sourceMarkedAnswer: _untrustedMark, feedbackVerification: _untrusted, ...candidate } = question;
+    const savedMark = original?.sourceMarkedAnswer;
+    const unchanged = original && !question.importReview && getQuestionFeedbackSignature(original) ===
+      getQuestionFeedbackSignature(savedMark ? { ...candidate, sourceMarkedAnswer: savedMark } : candidate);
+    if (unchanged && (savedMark || hasPreparedQuestionFeedback(original))) return original;
+    if (savedMark && candidate.explanation === original?.explanation) delete candidate.explanation;
     return candidate;
   });
 }

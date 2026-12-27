@@ -1,3 +1,6 @@
+import type { OfficeContentNode } from "officeparser";
+import { markAnswerFormatting } from "./answer-formatting.js";
+
 type OfficeParserResult = {
   to?: (destination: "text", config?: Record<string, unknown>) => Promise<{ value?: unknown }>;
   toText?: () => string;
@@ -27,7 +30,15 @@ export async function extractTextFromOfficeDocument(buffer: Buffer): Promise<str
   }
 
   if (typeof result.to === "function") {
-    const rendered = await result.to("text", { includeImages: false });
+    const rendered = await result.to("text", {
+      includeImages: false,
+      onNode: (node: OfficeContentNode) => {
+        if (node.type !== "text" || !node.text) return;
+        const color = node.formatting?.backgroundColor?.toLowerCase();
+        if (color && color !== "#ffffff" && color !== "transparent") return markAnswerFormatting(node.text, "==");
+        if (node.formatting?.bold) return markAnswerFormatting(node.text, "**");
+      },
+    });
     if (typeof rendered.value === "string") {
       return rendered.value.trim();
     }

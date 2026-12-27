@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type Ref, type ReactNode } from "react";
-import { ArrowUp, FileUp, Import, Loader2, Paperclip, SendHorizontal, Type, X, Youtube } from "lucide-react";
+import { useEffect, useRef, useState, type ClipboardEvent, type Ref, type RefObject } from "react";
+import { ArrowUp, FlaskConical, Import, Loader2, Paperclip, Type, X, Youtube } from "lucide-react";
 import { AttachmentImagePreview, getAttachmentPreviewUrl } from "@/components/attachment-image-preview";
 import { FileTypeIcon, SourceTypeIcon } from "@/components/file-type-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/hooks/use-toast";
 import {
   CHAT_ATTACHMENT_ACCEPT, CHAT_ATTACHMENT_MAX_FILE_MB, CHAT_ATTACHMENT_MAX_IMAGE_MB,
   getChatAttachmentType, isPastedYouTubeLink, prepareChatAttachment, prepareChatYouTubeAttachment,
@@ -21,6 +22,13 @@ type DraftAttachment = ChatAttachmentInfo & { id: string } & (
   | { status: "failed"; error?: string }
   | { status: "ready"; content: ChatAttachment }
 );
+
+const importCommand = "/import";
+const skills = [
+  { command: importCommand, description: "createChat.importSkillDescription", icon: Import },
+  { command: "/demo", description: "createChat.demoSkillDescription", icon: FlaskConical },
+] as const;
+type ChatSkill = (typeof skills)[number];
 
 export function ChatAttachmentPreview({ attachment, content, preparing, error, remove, inTranscript }: {
   attachment: ChatAttachmentInfo;
@@ -64,20 +72,19 @@ export function ChatAttachmentPreview({ attachment, content, preparing, error, r
 }
 
 export default function CreateChatComposer({
-  input, onInputChange, placeholder, onSubmit, busy, landing, containerRef, onBrowseFiles,
-  existingAttachments = [], initialAttachments = [], toolbar,
+  input, onInputChange, placeholder, onSubmit, busy, containerRef, inputRef, onBrowseFiles,
+  existingAttachments = [], initialAttachments = [],
 }: {
   input: string;
   onInputChange: (value: string) => void;
   placeholder: string;
   onSubmit: (message: string, attachments: ChatAttachment[], action?: "import") => boolean | void;
   busy?: boolean;
-  landing?: boolean;
   containerRef?: Ref<HTMLDivElement>;
+  inputRef?: RefObject<HTMLTextAreaElement>;
   onBrowseFiles?: (trigger: HTMLButtonElement) => void;
   existingAttachments?: { id: string; content: ChatAttachment; remove: () => void }[];
   initialAttachments?: ChatAttachment[];
-  toolbar?: ReactNode;
 }) {
   const { t } = useLanguage();
   const [drafts, setDrafts] = useState<DraftAttachment[]>(() => initialAttachments.map(content => ({
@@ -86,11 +93,22 @@ export default function CreateChatComposer({
   const [error, setError] = useState("");
   const [sourceDialog, setSourceDialog] = useState<"notes" | "youtube" | null>(null);
   const [sourceInput, setSourceInput] = useState("");
+  const [dismissedCommandMenu, setDismissedCommandMenu] = useState(false);
+  const [activeSkill, setActiveSkill] = useState<ChatSkill | null>(null);
+  const internalInputRef = useRef<HTMLTextAreaElement>(null);
+  const messageRef = inputRef ?? internalInputRef;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pending = useRef(new Map<string, AbortController>());
+  const commandQuery = input.trim().toLowerCase();
+  const matchingSkills = !activeSkill && commandQuery.startsWith("/")
+    ? skills.filter(({ command }) => command.startsWith(commandQuery)) : [];
+  const showCommandMenu = !dismissedCommandMenu && matchingSkills.length > 0;
+  const isImportSkill = activeSkill?.command === importCommand;
+  const isDemoSkill = activeSkill?.command === "/demo";
   const hasAttachments = Boolean(existingAttachments.length || drafts.length);
   const ready = !busy && drafts.every(draft => draft.status === "ready");
-  const canSend = ready && Boolean(input.trim() || hasAttachments);
+  const canImport = ready && (hasAttachments || (isImportSkill && Boolean(commandQuery)));
+  const canSend = isDemoSkill || (isImportSkill ? canImport : ready && Boolean(commandQuery || hasAttachments));
 
   useEffect(() => {
     const controllers = pending.current;
@@ -172,17 +190,27 @@ export default function CreateChatComposer({
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = Array.from(event.clipboardData.files);
+    if (files.length) {
+      event.preventDefault();
+      addFiles(files);
+      return;
+    }
+
     const text = event.clipboardData.getData("text/plain").trim();
-    if (!files.length && !text) return;
+    const kind = isPastedYouTubeLink(text) ? "youtube" : "notes";
+    if (kind === "notes" && text.length <= MAX_CHAT_MESSAGE_CHARS) return;
+
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    if (activeSkill && input.length - (selectionEnd - selectionStart) + text.length <= MAX_CHAT_MESSAGE_CHARS) return;
+
     event.preventDefault();
-    if (files.length) addFiles(files);
-    else addTextSource(text, isPastedYouTubeLink(text) ? "youtube" : "notes");
+    addTextSource(text, kind);
   }
 
   function send(action?: "import") {
-    if (!canSend || (action === "import" && !hasAttachments)) return;
+    if (action === "import" ? !canImport : !canSend) return;
     const message = input.trim();
-    if (isPastedYouTubeLink(message)) {
+    if (!isImportSkill && isPastedYouTubeLink(message)) {
       if (addTextSource(message, "youtube")) onInputChange("");
       return;
     }
@@ -190,10 +218,46 @@ export default function CreateChatComposer({
       ...existingAttachments.map(({ content }) => content),
       ...drafts.flatMap(draft => draft.status === "ready" ? [draft.content] : []),
     ];
+    if (action === "import" && isImportSkill && message) {
+      attachments.push({ kind: "notes", mimeType: "text/plain", name: t("create.pastedTextLabel"), text: message });
+    }
     if (onSubmit(message, attachments, action) === false) return;
+    setActiveSkill(null);
     onInputChange("");
     setDrafts([]);
     setError("");
+  }
+
+  function selectSkill(skill: ChatSkill, text = "") {
+    setActiveSkill(skill);
+    setDismissedCommandMenu(true);
+    onInputChange(text);
+    messageRef.current?.focus();
+  }
+
+  function updateInput(value: string) {
+    const typedCommand = !activeSkill && /^(\/\S+)\s+([\s\S]*)$/.exec(value.trimStart());
+    const skill = typedCommand && skills.find(({ command }) => command === typedCommand[1].toLowerCase());
+    if (skill && typedCommand) {
+      selectSkill(skill, typedCommand[2].trimStart());
+      return;
+    }
+    setDismissedCommandMenu(false);
+    onInputChange(value);
+  }
+
+  function submitInput() {
+    if (isImportSkill) {
+      send("import");
+    } else if (isDemoSkill) {
+      toast({ title: t("createChat.demoSkillActivated") });
+      setActiveSkill(null);
+      onInputChange("");
+    } else {
+      const skill = showCommandMenu ? matchingSkills[0] : matchingSkills.find(({ command }) => command === commandQuery);
+      if (skill) selectSkill(skill);
+      else send();
+    }
   }
 
   function addFromDialog() {
@@ -205,9 +269,21 @@ export default function CreateChatComposer({
   }
 
   return (
-    <div ref={containerRef} className={landing ? "create-chat-prompt relative rounded-[2rem] border border-border/70 bg-background/90 p-2 shadow-[0_24px_80px_-35px_rgba(0,0,0,0.45)] backdrop-blur-xl" : "chat-composer mx-auto w-full max-w-3xl shrink-0 bg-background px-4 pt-2 sm:px-6"}>
-      <form className={`border focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-primary/20 ${landing ? "rounded-[1.45rem] border-border/50 bg-background/95 p-3 md:p-5" : "rounded-3xl border-border bg-card/70 p-2 shadow-[0_4px_16px_hsl(var(--foreground)/0.05)]"}`}
-        onSubmit={event => { event.preventDefault(); send(); }}
+    <div ref={containerRef} className="chat-composer mx-auto w-full max-w-3xl shrink-0 bg-background px-4 pt-2 sm:px-6">
+      <form className="relative rounded-3xl border border-border bg-card/70 p-2 shadow-[0_4px_16px_hsl(var(--foreground)/0.05)] focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-primary/20"
+        onSubmit={event => { event.preventDefault(); submitInput(); }}
+        onBlur={event => {
+          if (showCommandMenu && !event.currentTarget.contains(event.relatedTarget)) {
+            setDismissedCommandMenu(true);
+          }
+        }}
+        onKeyDown={event => {
+          if (event.key === "Escape" && showCommandMenu && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            setDismissedCommandMenu(true);
+            messageRef.current?.focus();
+          }
+        }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
         onDrop={event => {
           const files = Array.from(event.dataTransfer.files);
@@ -229,18 +305,46 @@ export default function CreateChatComposer({
             ))}
           </ul>
         )}
-        <Textarea autoFocus={landing} aria-label={t("chatbot.messageLabel")} placeholder={placeholder} value={input}
-          onChange={event => onInputChange(event.target.value)} onPaste={handlePaste} maxLength={MAX_CHAT_MESSAGE_CHARS}
-          onKeyDown={event => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              send();
-            }
-          }}
-          className={`min-w-0 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 ${landing ? "min-h-[132px] px-1 py-1 text-lg font-medium leading-relaxed md:text-xl" : "min-h-10 max-h-28 px-2.5 py-2 text-base/6 [field-sizing:content] md:text-sm/6"}`}
-          rows={1} data-testid={landing ? "textarea-quiz-prompt" : "create-chat-input"}
-        />
-        <div className={`flex flex-wrap items-center gap-1 ${landing ? "mt-3 border-t border-border/60 pt-3" : ""}`}>
+        <div className="flex min-w-0 items-start">
+          {activeSkill && (
+            <button type="button" aria-label={t("createChat.removeSkill", { command: activeSkill.command })}
+              onClick={() => { setActiveSkill(null); messageRef.current?.focus(); }}
+              className="shrink-0 py-2 pl-2.5 text-left font-mono text-base/6 font-bold text-yellow-700 dark:text-yellow-300 md:text-sm/6">
+              {activeSkill.command}
+            </button>
+          )}
+          <Textarea ref={messageRef} aria-label={t("chatbot.messageLabel")}
+            placeholder={isImportSkill ? t("createChat.importInputPlaceholder") : placeholder} value={input}
+            onChange={event => updateInput(event.target.value)} onPaste={handlePaste} maxLength={MAX_CHAT_MESSAGE_CHARS}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Backspace" && activeSkill && !input) {
+                event.preventDefault();
+                setActiveSkill(null);
+              } else if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                submitInput();
+              }
+            }}
+            className={`min-h-10 max-h-28 min-w-0 flex-1 resize-none border-0 bg-transparent px-2.5 py-2 text-base/6 shadow-none [field-sizing:content] focus-visible:ring-0 focus-visible:ring-offset-0 md:text-sm/6 ${activeSkill ? "pl-1.5" : ""}`}
+            rows={1} data-testid="create-chat-input"
+          />
+        </div>
+        {showCommandMenu && (
+          <ul aria-label={t("createChat.skills")} className="absolute bottom-full left-0 z-20 mb-1.5 max-h-56 w-72 max-w-full overflow-y-auto rounded-lg border border-border bg-popover p-0.5 shadow-md">
+            {matchingSkills.map(skill => (
+              <li key={skill.command}>
+                <Button type="button" variant="ghost" onClick={() => selectSkill(skill)}
+                  className="h-auto min-h-8 w-full justify-start gap-2 whitespace-normal rounded-md px-2 py-1 text-left text-xs font-bold text-yellow-700 hover:text-yellow-700 dark:text-yellow-300 dark:hover:text-yellow-300">
+                  <skill.icon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="shrink-0 font-mono">{skill.command}</span>
+                  <span className="min-w-0 font-medium text-muted-foreground">{t(skill.description)}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center gap-1">
           <input ref={fileInputRef} type="file" multiple accept={CHAT_ATTACHMENT_ACCEPT} hidden onChange={event => {
             addFiles(Array.from(event.currentTarget.files ?? []));
             event.currentTarget.value = "";
@@ -249,7 +353,7 @@ export default function CreateChatComposer({
             className="size-10 rounded-xl text-muted-foreground [@media_(hover:hover)]:hover:text-blue-600 dark:[@media_(hover:hover)]:hover:text-blue-400"
             aria-label={t("createChat.addAttachments")} title={t("createChat.addAttachments")} data-testid="button-source-upload"
             onClick={event => onBrowseFiles ? onBrowseFiles(event.currentTarget) : fileInputRef.current?.click()}>
-            {landing ? <FileUp className="size-[18px]" aria-hidden="true" /> : <Paperclip className="size-[18px]" aria-hidden="true" />}
+            <Paperclip className="size-[18px]" aria-hidden="true" />
           </Button>
           <Dialog open={sourceDialog === "notes"} onOpenChange={open => { setSourceDialog(open ? "notes" : null); setSourceInput(""); }}>
             <DialogTrigger asChild>
@@ -291,24 +395,14 @@ export default function CreateChatComposer({
               <Button type="button" onClick={addFromDialog} disabled={!sourceInput.trim()} data-testid="button-fetch-youtube">{t("createChat.attachVideo")}</Button>
             </DialogContent>
           </Dialog>
-          {toolbar}
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
-            {hasAttachments && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => send("import")} disabled={!ready}
-                className="gap-1.5 rounded-xl px-2 text-muted-foreground" aria-label={t("create.importExam")} title={t("create.importHelp")}>
-                <Import className="size-4" aria-hidden="true" />
-                <span className="hidden sm:inline">{t("create.importExam")}</span>
-              </Button>
-            )}
-            <Button type="submit" size="icon" disabled={!canSend} aria-label={t("chatbot.send")} className="size-10 shrink-0 rounded-full"
-              data-testid={landing ? "button-submit-quiz-prompt" : undefined}>
-              {landing ? <SendHorizontal className="size-[18px]" aria-hidden="true" /> : <ArrowUp className="size-[18px]" aria-hidden="true" />}
+            <Button type="submit" size="icon" disabled={!canSend} aria-label={t("chatbot.send")} className="size-10 shrink-0 rounded-full">
+              <ArrowUp className="size-[18px]" aria-hidden="true" />
             </Button>
           </div>
         </div>
         {error && <p role="alert" className="mt-2 break-words px-1 text-xs text-destructive">{error}</p>}
       </form>
-      {!landing && <p className="mt-2 hidden px-1 text-xs text-muted-foreground md:block">{t("chatbot.keyboardHint")}</p>}
     </div>
   );
 }

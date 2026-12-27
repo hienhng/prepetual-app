@@ -109,7 +109,7 @@ export interface IStorage {
   getQuizzesByUserIdLight(userId: string, limit?: number): Promise<(Omit<Quiz, "questions" | "sourceText" | "sourceImages" | "lecture"> & { questionCount: number })[]>;
   getDailyRevision(userId: string, date: string): Promise<DailyRevision | null>;
   getPublicQuizzes(): Promise<PublicQuizSummary[]>;
-  updateQuiz(id: string, updates: Partial<InsertQuiz>): Promise<Quiz | undefined>;
+  updateQuiz(id: string, updates: Partial<InsertQuiz & Pick<Quiz, "isLinkShared">>): Promise<Quiz | undefined>;
   updateVerifiedQuestion(quizId: string, original: Question, verified: Question, evidence: FeedbackEvidence): Promise<Quiz | undefined>;
   deleteQuiz(id: string): Promise<boolean>;
   saveQuizResult(result: InsertQuizResult): Promise<QuizResult>;
@@ -170,7 +170,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getLearnerActivity(userId: string, quizId?: string): Promise<LearnerActivity> {
-    const canRead = or(eq(quizzes.userId, userId), eq(quizzes.isPublic, 1));
+    const canRead = or(eq(quizzes.userId, userId), eq(quizzes.isPublic, 1), eq(quizzes.isLinkShared, true));
     const attemptOrder = [desc(quizResults.completedAt), quizResults.id];
     const progressOrder = [desc(quizProgress.savedAt), quizProgress.id];
     if (quizId) {
@@ -219,7 +219,7 @@ export class DatabaseStorage implements IStorage {
     const dateOrder = sort === "oldest" ? asc : desc;
     const listFields = { ...learnerQuizFields, totalMatches: learnerHistoryTotal };
     const owner = eq(quizzes.userId, userId);
-    const canRead = or(owner, eq(quizzes.isPublic, 1));
+    const canRead = or(owner, eq(quizzes.isPublic, 1), eq(quizzes.isLinkShared, true));
 
     if (kind === "created_quizzes") {
       const quizzesCreated = await db.select({ ...listFields, createdAt: quizzes.createdAt }).from(quizzes)
@@ -405,6 +405,7 @@ export class DatabaseStorage implements IStorage {
       category: quizzes.category,
       generationMode: quizzes.generationMode,
       isPublic: quizzes.isPublic,
+      isLinkShared: quizzes.isLinkShared,
       createdAt: quizzes.createdAt,
       questionCount: sql<number>`jsonb_array_length(${quizzes.questions})`,
     })
@@ -498,7 +499,7 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async updateQuiz(id: string, updates: Partial<InsertQuiz>): Promise<Quiz | undefined> {
+  async updateQuiz(id: string, updates: Partial<InsertQuiz & Pick<Quiz, "isLinkShared">>): Promise<Quiz | undefined> {
     const updateData: Record<string, unknown> = {};
     if (updates.title !== undefined) updateData.title = updates.title;
     if (updates.sourceText !== undefined) updateData.sourceText = updates.sourceText;
@@ -508,6 +509,7 @@ export class DatabaseStorage implements IStorage {
     if (updates.difficulty !== undefined) updateData.difficulty = updates.difficulty;
     if (updates.category !== undefined) updateData.category = updates.category;
     if (updates.isPublic !== undefined) updateData.isPublic = updates.isPublic;
+    if (updates.isLinkShared !== undefined) updateData.isLinkShared = updates.isLinkShared;
     if (updates.folderId !== undefined) updateData.folderId = updates.folderId;
     if (updates.ragSourceId !== undefined) updateData.ragSourceId = updates.ragSourceId;
     if (updates.generationMode !== undefined) updateData.generationMode = updates.generationMode;
@@ -893,7 +895,7 @@ export class DatabaseStorage implements IStorage {
           AND lower(btrim(${quizProgress.answers}->>(question->>'id')))
             <> lower(btrim(question->>'correctAnswer')))`,
     }).from(quizProgress).innerJoin(quizzes, eq(quizProgress.quizId, quizzes.id))
-      .where(and(eq(quizProgress.userId, userId), or(eq(quizzes.userId, userId), eq(quizzes.isPublic, 1))))
+      .where(and(eq(quizProgress.userId, userId), or(eq(quizzes.userId, userId), eq(quizzes.isPublic, 1), eq(quizzes.isLinkShared, true))))
       .orderBy(desc(quizProgress.savedAt), quizProgress.id);
     return rows.map(row => ({ ...row, savedAt: row.savedAt.toISOString() }));
   }
@@ -902,7 +904,7 @@ export class DatabaseStorage implements IStorage {
     const [row] = await db.select({ progress: quizProgress, quiz: quizzes })
       .from(quizProgress).innerJoin(quizzes, eq(quizProgress.quizId, quizzes.id))
       .where(and(eq(quizProgress.userId, userId), eq(quizProgress.quizId, quizId),
-        or(eq(quizzes.userId, userId), eq(quizzes.isPublic, 1))))
+        or(eq(quizzes.userId, userId), eq(quizzes.isPublic, 1), eq(quizzes.isLinkShared, true))))
       .orderBy(desc(quizProgress.savedAt)).limit(1);
     return row ? { ...row.progress, quiz: row.quiz } : undefined;
   }
@@ -919,6 +921,7 @@ export class DatabaseStorage implements IStorage {
           category: quizzes.category,
           generationMode: quizzes.generationMode,
           isPublic: quizzes.isPublic,
+          isLinkShared: quizzes.isLinkShared,
           sourceImageUrl: quizzes.sourceImageUrl,
           sourceImages: quizzes.sourceImages,
           sourceText: quizzes.sourceText,

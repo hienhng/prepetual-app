@@ -1,8 +1,9 @@
-import { isCreateChatImage, MAX_CREATE_CHAT_ATTACHMENTS, MAX_CREATE_CHAT_FILE_NAME_CHARS, MAX_CREATE_CHAT_IMAGES, splitCreateChatAnswer, type ChatQuizDefaults, type ChatQuizPlan, type CreateChatAnswer, type CreateChatReply, type CreateChatRequest, type CreateChatTextModel } from "@shared/create-chat";
+import { isCreateChatImage, MAX_CREATE_CHAT_ATTACHMENTS, MAX_CREATE_CHAT_FILE_NAME_CHARS, MAX_CREATE_CHAT_IMAGES, splitCreateChatAnswer, type ChatQuizDefaults, type ChatQuizPlan, type CreateChatAnswer, type CreateChatLecture, type CreateChatReply, type CreateChatRequest } from "@shared/create-chat";
 import { getPendingImportQuestions } from "@shared/import-review";
-import { MAX_CREATE_CHAT_MATERIAL_CHARS, prepareChatHistory } from "@shared/quiz-chat";
+import { MAX_CHAT_HISTORY_CHARS, MAX_CREATE_CHAT_MATERIAL_CHARS, prepareChatHistory } from "@shared/quiz-chat";
 import { MAX_SOURCE_TEXT_CHARS, type GenerateQuizRequest, type Quiz } from "@shared/schema";
 import { getChatAttachmentImages, getChatAttachmentText, type ChatAttachment, type ChatAttachmentInfo } from "./create-chat-attachments";
+import { readCreateChatReplyStream } from "./create-chat-stream";
 import { generateQuizStream, QuizGenerationInterrupted, resumeQuizGeneration, type PausedGeneration } from "./quiz-generation-stream";
 import { advanceQuizGenerationProgress } from "./quiz-generation-progress";
 import { apiRequest, queryClient } from "./queryClient";
@@ -13,6 +14,7 @@ type QuizSummary = { id: string; title: string; questionCount: number; pendingRe
 export type ChatResponse =
   | { type: "queued" | "replying" | "importing" | "interrupted" | "missingSource" }
   | CreateChatAnswer
+  | CreateChatLecture
   | { type: "generating"; progress: number; message: string }
   | { type: "quiz"; quiz: QuizSummary; prompt: string }
   | { type: "paused" | "resuming"; draft: PausedGeneration; prompt: string; error?: string }
@@ -21,7 +23,6 @@ export type ChatResponse =
 export type ChatTurn = { message: string; response: ChatResponse; attachments?: ChatAttachmentInfo[]; action?: "import" };
 export type CreateChatSettings = ChatQuizDefaults & {
   outputLanguage?: string;
-  textModel?: CreateChatTextModel;
 };
 export type CreateChat = {
   turns: ChatTurn[];
@@ -31,10 +32,11 @@ export type CreateChat = {
   settings?: CreateChatSettings;
   updatedAt?: number;
   regeneratingTurn?: number;
+  replyPreview?: string;
 };
 
 type ChatKey = readonly ["create-chat", string, string];
-type SavedChat = Omit<CreateChat, "source" | "attachmentSources" | "regeneratingTurn"> & { savedAt?: number };
+type SavedChat = Omit<CreateChat, "source" | "attachmentSources" | "regeneratingTurn" | "replyPreview"> & { savedAt?: number };
 export const createChatKey = (userId: string, id: string): ChatKey => ["create-chat", userId, id];
 export const createChatHistoryKey = (userId: string) => ["create-chat-history", userId] as const;
 const storageKey = (key: ChatKey) => JSON.stringify(key);
@@ -42,7 +44,7 @@ const storageKey = (key: ChatKey) => JSON.stringify(key);
 function saveCreateChat(key: ChatKey, chat: CreateChat, persist = true) {
   queryClient.setQueryData(key, chat);
   if (!persist) return;
-  const { source, attachmentSources, regeneratingTurn, ...transcript } = chat;
+  const { source, attachmentSources, regeneratingTurn, replyPreview, ...transcript } = chat;
   const name = storageKey(key);
   const snapshot = JSON.stringify({ ...transcript, savedAt: Date.now() });
   try {
@@ -101,6 +103,14 @@ function normalizeCreateChatAnswer(answer: CreateChatAnswer): CreateChatAnswer {
   return { ...answer, content, verificationSummary: answer.verificationSummary ?? verificationSummary };
 }
 
+function formatLectureHistory(lecture: CreateChatLecture) {
+  const title = `Lecture: ${lecture.title}`;
+  const headings = lecture.slides.map((slide, index) => `Slide ${index + 1}: ${slide.title}`);
+  const overhead = title.length + headings.join("\n").length + lecture.slides.length * 3;
+  const bodyLimit = Math.floor((MAX_CHAT_HISTORY_CHARS - overhead) / lecture.slides.length);
+  return [title, ...lecture.slides.map((slide, index) => `${headings[index]}\n${slide.content.slice(0, bodyLimit)}`)].join("\n\n");
+}
+
 export function readCreateChat(key: ChatKey): CreateChat | null {
   const name = storageKey(key);
   const session = readSavedChat("sessionStorage", name);
@@ -122,9 +132,11 @@ export function readCreateChat(key: ChatKey): CreateChat | null {
     } catch { /* The transcript still has the attachment names. */ }
   });
 
+  const settings: CreateChatSettings = saved.settings ?? { outputLanguage: source?.outputLanguage };
+  const { questionCount, difficulty, questionTypes, outputLanguage } = settings;
   return {
     hasSources: saved.hasSources,
-    settings: saved.settings ?? { outputLanguage: source?.outputLanguage },
+    settings: { questionCount, difficulty, questionTypes, outputLanguage },
     updatedAt: saved.updatedAt,
     source,
     attachmentSources,
@@ -178,7 +190,12 @@ function updateResponse(key: ChatKey, index: number, response: ChatResponse, per
   const chat = queryClient.getQueryData<CreateChat>(key) ?? readCreateChat(key);
   if (!chat?.turns[index]) return;
   const turns = chat.turns.map((turn, i) => i === index ? { ...turn, response } : turn);
-  saveCreateChat(key, { ...chat, turns }, persist);
+  saveCreateChat(key, { ...chat, turns, replyPreview: undefined }, persist);
+}
+
+function updateReplyPreview(key: ChatKey, content: string) {
+  const chat = queryClient.getQueryData<CreateChat>(key);
+  if (chat) saveCreateChat(key, { ...chat, replyPreview: content }, false);
 }
 
 function isWorking(chat: CreateChat) {
@@ -208,13 +225,14 @@ function getCreateChatSource(chat: CreateChat, index: number) {
   return { sourceIndex, activeAttachments, sourceImages, source, outputLanguage };
 }
 
-async function requestCreateChatReply(chat: CreateChat, index: number, context: ReturnType<typeof getCreateChatSource>, replyOnly?: true): Promise<CreateChatReply> {
+async function requestCreateChatReply(key: ChatKey, chat: CreateChat, index: number, context: ReturnType<typeof getCreateChatSource>, replyOnly?: true): Promise<CreateChatReply> {
   const { sourceIndex, activeAttachments, sourceImages, source } = context;
-  const { questionCount, difficulty, questionTypes, textModel } = chat.settings ?? {};
+  const { questionCount, difficulty, questionTypes } = chat.settings ?? {};
   const history = prepareChatHistory(chat.turns.slice(0, index).flatMap(({ message, response, attachments }) => {
     const content = attachments?.length ? JSON.stringify({ message, attachedFileNames: attachments.map(({ name }) => name) }) : message;
     const userMessage = { role: "user" as const, content };
     if (response.type === "reply") return [userMessage, { role: "assistant" as const, content: response.content }];
+    if (response.type === "lecture") return [userMessage, { role: "assistant" as const, content: formatLectureHistory(response) }];
     if (response.type === "quiz") {
       return [userMessage, { role: "assistant" as const, content: `Created the quiz "${response.quiz.title}" with ${response.quiz.questionCount} questions. Quiz request: ${response.prompt}` }];
     }
@@ -231,11 +249,10 @@ async function requestCreateChatReply(chat: CreateChat, index: number, context: 
       .map(({ name }) => name.trim().slice(0, MAX_CREATE_CHAT_FILE_NAME_CHARS))
       .filter(Boolean),
     images: sourceImages.filter(isCreateChatImage).slice(0, MAX_CREATE_CHAT_IMAGES),
-    textModel,
     quizDefaults: replyOnly ? undefined : { questionCount, difficulty, questionTypes },
     replyOnly,
-  } satisfies CreateChatRequest);
-  return response.json();
+  } satisfies CreateChatRequest, { Accept: "text/event-stream" });
+  return readCreateChatReplyStream(response, content => updateReplyPreview(key, content));
 }
 
 export async function regenerateCreateChatReply(key: ChatKey, index: number) {
@@ -248,12 +265,12 @@ export async function regenerateCreateChatReply(key: ChatKey, index: number) {
 
   saveCreateChat(key, { ...chat, regeneratingTurn: index }, false);
   try {
-    const reply = await requestCreateChatReply(chat, index, context, true);
+    const reply = await requestCreateChatReply(key, chat, index, context, true);
     if (reply.type !== "reply" || !reply.content.trim()) throw new Error("Prepal AI returned no answer");
     updateResponse(key, index, normalizeCreateChatAnswer(reply));
   } finally {
     const currentChat = queryClient.getQueryData<CreateChat>(key);
-    if (currentChat) saveCreateChat(key, { ...currentChat, regeneratingTurn: undefined }, false);
+    if (currentChat) saveCreateChat(key, { ...currentChat, regeneratingTurn: undefined, replyPreview: undefined }, false);
   }
 }
 
@@ -311,9 +328,13 @@ export async function respondInCreateChat(key: ChatKey, message?: string, attach
     }
 
     if (!plan) {
-      const reply = await requestCreateChatReply(nextChat, index, context);
+      const reply = await requestCreateChatReply(key, nextChat, index, context);
       if (reply.type === "reply") {
         updateResponse(key, index, normalizeCreateChatAnswer(reply));
+        return;
+      }
+      if (reply.type === "lecture") {
+        updateResponse(key, index, reply);
         return;
       }
       if (!hasMessage) throw new Error();

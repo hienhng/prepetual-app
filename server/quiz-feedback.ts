@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import type { Question } from "../shared/schema.js";
 import { parseSelectionAnswer, selectionAnswersMatch } from "../shared/selection-answer.js";
 import { answersMatch } from "../shared/answer-grading.js";
+import { getSourceMarkedFeedback } from "../shared/quiz-feedback.js";
 import { generateExplanationRequestSchema } from "./ai-input.js";
 import { canReadQuiz } from "./quiz-access.js";
 import type { IStorage } from "./storage.js";
@@ -50,6 +51,11 @@ export function createQuizFeedbackHandler(deps: {
       if (submitted.some(option => !choices.includes(option)) ||
           (question.type === "selection" && !selectionAnswersMatch(data.selectedAnswer, data.selectedAnswer))) {
         res.status(400).json({ message: "Submit an available answer choice" }); return;
+      }
+      const sourceMarked = getSourceMarkedFeedback(question, data.selectedAnswer);
+      if (sourceMarked) {
+        res.json(sourceMarked);
+        return;
       }
       const feedback = await deps.explain(question, data.selectedAnswer, evidence);
       if (feedback.question.correctAnswer !== question.correctAnswer) {

@@ -7,6 +7,8 @@ export type SourceItem = {
   text: string;
   context: string;
   originalText?: string;
+  sourceOffset?: number;
+  headingOffset?: number;
   answerKey?: string;
   reviewReason?: string;
 };
@@ -57,11 +59,19 @@ export function sourceChoiceMarkers(text: string, verifiedLabels?: string[]) {
       attached: Boolean(match[3] || match[4] || match[5]),
     };
   });
-  const firstStatement = markers.findIndex(marker => marker.lower && marker.lineLeading && marker.label === "A");
-  // A grouped item's directions may mention a), b), c), d) before the
-  // actual line-leading a). Those inline references belong to the stem.
-  const choices = firstStatement > 0 && markers.slice(0, firstStatement).every(marker => marker.lower && !marker.lineLeading)
-    ? markers.slice(firstStatement) : markers;
+  const firstChoice = markers.findIndex(marker => marker.lineLeading && marker.label === "A");
+  // Inline references and abbreviations in a stem can look like options.
+  // A separate line beginning with A gives them a clear boundary.
+  let choices = markers;
+  if (firstChoice > 0) {
+    const before = markers.slice(0, firstChoice);
+    const confirmed = markers.slice(firstChoice);
+    const remainingLabels = new Set(confirmed.map(marker => marker.label));
+    const groupedStatements = confirmed[0].lower && before.every(marker => marker.lower);
+    if (before.every(marker => !marker.lineLeading) && (groupedStatements || before.every(marker => !remainingLabels.has(marker.label)))) {
+      choices = confirmed;
+    }
+  }
   const regular = choices.filter(marker => !marker.attached);
   const attached = choices.filter(marker => marker.attached &&
     (!marker.lower || (regular[0]?.lower && marker.notation === regular[0].notation && !marker.parentheticalEnding)));
@@ -112,8 +122,10 @@ export function exactSourceQuote(source: string, quote: unknown): string | null 
   return source.match(new RegExp(words.join("\\s+"), "u"))?.[0] ?? null;
 }
 
+const choiceLabelPrefix = /^(?:\(([A-Ha-h1-8])\)|([A-Ha-h])[).:：-]|([1-8])(?:[):：-]|\.(?!\d)))\s*/u;
+
 export function stripChoiceLabel(text: string) {
-  return text.replace(/^\s*(?:\([A-Ha-h1-8]\)|[A-Ha-h1-8][).:：\-]|[•●▪])\s*/u, "").trim();
+  return text.trim().replace(choiceLabelPrefix, "").replace(/^[•●▪]\s*/u, "").trim();
 }
 
 /** Keep a local answer with its own item, never in a learner-facing option. */
@@ -154,9 +166,9 @@ function endsBefore(left: SourceSlice, right: SourceSlice) {
 }
 
 function printedChoiceIndex(text: string) {
-  const match = /^(?:\(([A-Ha-h1-8])\)|([A-Ha-h1-8])[).:：\-])\s*/u.exec(text);
+  const match = choiceLabelPrefix.exec(text);
   if (!match) return null;
-  const label = (match[1] || match[2]).toUpperCase();
+  const label = (match[1] || match[2] || match[3]).toUpperCase();
   return /^[A-H]$/u.test(label) ? { scheme: "letter", index: label.charCodeAt(0) - 65 } : { scheme: "number", index: Number(label) - 1 };
 }
 
@@ -212,9 +224,8 @@ export function questionFromBlockReferences(raw: any, item: SourceItem, type: Qu
   if (usesSpans && choices.length >= 2) {
     const labels = choices.map(choice => printedChoiceIndex(choice.text));
     const labeled = labels.flatMap((label, index) => label ? [{ ...label, choice: choices[index] }] : []);
-    if (labeled.length === choices.length) {
-      labeled.sort((left, right) => left.index - right.index);
-      if (labeled.some((label, index) => label.scheme !== labeled[0].scheme || label.index !== index)) return null;
+    labeled.sort((left, right) => left.index - right.index);
+    if (labeled.length === choices.length && labeled.every((label, index) => label.scheme === labeled[0].scheme && label.index === index)) {
       orderedChoices = labeled.map(label => label.choice);
     } else if (!inSourceOrder) return null;
   } else if (!inSourceOrder) {

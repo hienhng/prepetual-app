@@ -4,8 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { motion } from "framer-motion";
 import { MessageSquare, Zap, HistoryIcon } from "lucide-react";
-import CreateChatComposer from "@/components/create-chat-composer";
 import { FileUpload } from "@/components/file-upload";
+import NewChatPrompt from "@/components/new-chat-prompt";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks/useAuth";
 import { createChatHistoryKey, listCreateChats, startCreateChat } from "@/lib/create-chat";
@@ -199,25 +199,20 @@ export default function Create() {
         <div className="absolute inset-0 opacity-[0.03]" style={{ backgroundImage: "radial-gradient(circle at 2px 2px, currentColor 1px, transparent 0)", backgroundSize: "24px 24px" }} />
       </div>
 
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="relative z-10 w-full max-w-5xl space-y-8 px-4 py-8 md:px-6">
-        <div className="space-y-3 pb-2 text-center">
-          <h1 className="text-2xl font-black tracking-tight text-foreground md:text-4xl">
-            {t("create.title")}
-          </h1>
-        </div>
-
-        <CreateChatComposer
-          landing
-          containerRef={promptBoxRef}
-          input={quizPrompt}
-          onInputChange={setQuizPrompt}
-          placeholder={t("createChat.placeholder")}
-          onSubmit={submit}
-          busy={uploading}
-          existingAttachments={uploadedAttachments}
-          initialAttachments={initialAttachments}
-          onBrowseFiles={trigger => { uploadTriggerRef.current = trigger; setShowUpload(true); }}
-          toolbar={
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="relative z-10 w-full max-w-5xl space-y-8 py-8">
+        <div className="space-y-2">
+          <NewChatPrompt
+            withMascotEntrance
+            containerRef={promptBoxRef}
+            input={quizPrompt}
+            onInputChange={setQuizPrompt}
+            onSubmit={submit}
+            busy={uploading}
+            existingAttachments={uploadedAttachments}
+            initialAttachments={initialAttachments}
+            onBrowseFiles={trigger => { uploadTriggerRef.current = trigger; setShowUpload(true); }}
+          />
+          <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
             <button type="button" onClick={() => {
               const index = getRandomPromptIndex(examplePrompts.length, examplePromptIndex.current);
               examplePromptIndex.current = index;
@@ -227,11 +222,11 @@ export default function Create() {
               <Zap className="size-4 shrink-0 text-primary transition-transform group-hover:-rotate-6" aria-hidden="true" />
               {t("create.trySamplePrompt")}
             </button>
-          }
-        />
+          </div>
+        </div>
 
         {recentChats.length > 0 && (
-          <nav aria-labelledby="recent-create-chats" className="space-y-2">
+          <nav aria-labelledby="recent-create-chats" className="mx-4 space-y-2 md:mx-6">
             <h2 id="recent-create-chats" className="px-1 text-sm font-semibold text-muted-foreground group flex gap-2 p-2">
               <HistoryIcon className = "w-5 h-5 text-muted-foreground"/>
               {t("createChat.recentChats")}

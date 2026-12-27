@@ -34,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useQuiz } from "@/lib/quiz-context";
+import { useCopyQuizLink } from "@/hooks/use-copy-quiz-link";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useLanguage } from "@/lib/language-context";
@@ -47,6 +48,7 @@ export default function FolderPage() {
   const [, setLocation] = useLocation();
   const { setCurrentQuiz, setSourceMaterial } = useQuiz();
   const { toast } = useToast();
+  const handleShare = useCopyQuizLink();
   const { t } = useLanguage();
   const [quizToDelete, setQuizToDelete] = useState<QuizWithAttempts | null>(null);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
@@ -252,12 +254,6 @@ export default function FolderPage() {
     } catch (err) {
       console.error("Failed to load quiz details:", err);
     }
-  };
-
-  const handleShare = (quizId: string) => {
-    const url = `${window.location.origin}/share/${quizId}`;
-    navigator.clipboard.writeText(url);
-    toast({ title: t('history.linkCopied'), description: t('history.linkCopiedDesc') });
   };
 
   const formatDate = (date: Date | string) => {
@@ -590,9 +586,9 @@ export default function FolderPage() {
                                 data-testid={`button-toggle-public-${quiz.id}`}
                               >
                                 {quiz.isPublic === 1 ? (
-                                  <><GlobeLock className="h-3.5 w-3.5 mr-2" />{t('history.draftMode')}</>
+                                  <><GlobeLock className="h-3.5 w-3.5 mr-2" />{t('history.removeFromDiscover')}</>
                                 ) : (
-                                  <><Globe className="h-3.5 w-3.5 mr-2" />{t('history.publishToLibrary')}</>
+                                  <><Globe className="h-3.5 w-3.5 mr-2" />{t('history.publishToDiscover')}</>
                                 )}
                               </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => handleShare(quiz.id)} data-testid={`button-share-${quiz.id}`}>

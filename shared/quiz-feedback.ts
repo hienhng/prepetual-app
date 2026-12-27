@@ -4,7 +4,24 @@ import { isCorrectOption, isValidSelectionQuestion } from "./selection-answer.js
 export function getQuestionFeedbackSignature(question: Question): string {
   return JSON.stringify([question.type, question.question, question.options, question.correctAnswer,
     question.selectionMode, question.explanation, question.imageUrl, question.sourceChunkIds,
-    Object.entries(question.wrongAnswerExplanations || {}).sort(([a], [b]) => a.localeCompare(b))]);
+    Object.entries(question.wrongAnswerExplanations || {}).sort(([a], [b]) => a.localeCompare(b)),
+    ...(question.sourceMarkedAnswer ? [question.sourceMarkedAnswer] : [])]);
+}
+
+export function getSourceMarkedFeedback(question: Question, selectedAnswer: string) {
+  const answer = question.sourceMarkedAnswer;
+  const explanation = question.explanation;
+  if (question.type !== "multiple_choice" || question.importReview || !answer || answer !== question.correctAnswer ||
+      !explanation?.trim() || !question.options?.includes(answer) || !question.options.includes(selectedAnswer)) return;
+  const isCorrect = selectedAnswer === answer;
+  const wrongExplanation = isCorrect ? "" : explanation.startsWith("Tài liệu đánh dấu")
+    ? "Câu trả lời của bạn khác với phương án được đánh dấu trong tài liệu."
+    : "Your answer differs from the option marked in the source.";
+  return {
+    question, sourceMarked: true as const, correctAnswer: answer, isCorrect, explanation, wrongExplanation,
+    optionExplanations: isCorrect ? { [answer]: explanation } : { [answer]: explanation, [selectedAnswer]: wrongExplanation },
+    wrongAnswerExplanations: isCorrect ? {} : { [selectedAnswer]: wrongExplanation },
+  };
 }
 
 export function hasCompleteQuestionFeedback(question: Question): boolean {

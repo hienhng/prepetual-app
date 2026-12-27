@@ -1,6 +1,6 @@
 import type { Question, ShortAnswerGradingResult } from "@shared/schema";
 import { isCorrectOption, isValidSelectionQuestion, parseSelectionAnswer } from "@shared/selection-answer";
-import { getQuestionFeedbackSignature, hasPreparedQuestionFeedback } from "@shared/quiz-feedback";
+import { getQuestionFeedbackSignature, getSourceMarkedFeedback, hasPreparedQuestionFeedback } from "@shared/quiz-feedback";
 export { getQuestionFeedbackSignature } from "@shared/quiz-feedback";
 
 export class QuizFeedbackError extends Error {
@@ -29,6 +29,8 @@ export function getQuizOptionExplanation(question: Question, feedback: ShortAnsw
 }
 
 export async function fetchVerifiedQuizFeedback(quizId: string | undefined, question: Question, selectedAnswer: string, sourceText?: string | null, quizLanguageContext?: string) {
+  const sourceMarked = getSourceMarkedFeedback(question, selectedAnswer);
+  if (!quizId && sourceMarked) return sourceMarked;
   const response = await fetch("/api/generate-explanation", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -42,7 +44,9 @@ export async function fetchVerifiedQuizFeedback(quizId: string | undefined, ques
   const feedback = await response.json();
   if (!response.ok) throw new QuizFeedbackError(feedback.code || "VERIFICATION_UNAVAILABLE");
   const verified = feedback.question as Question | undefined;
-  if (feedback.verified !== true || !verified || !hasPreparedQuestionFeedback(verified) ||
+  const validSourceMark = Boolean(sourceMarked && verified && feedback.sourceMarked === true &&
+    getQuestionFeedbackSignature(question) === getQuestionFeedbackSignature(verified));
+  if (!verified || (!validSourceMark && (feedback.verified !== true || !hasPreparedQuestionFeedback(verified))) ||
       verified.type !== question.type || verified.question !== question.question ||
       JSON.stringify(verified.options) !== JSON.stringify(question.options) ||
       verified.correctAnswer !== question.correctAnswer ||

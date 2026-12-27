@@ -2,7 +2,7 @@ import { scaleBand, scaleLinear, type ScaleLinear } from "d3-scale";
 import { line } from "d3-shape";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { parseMathChartSpec, type MathChartData, type PythonMathChart } from "@shared/math-chart";
+import { parseMathChartSpec, type MathChartData } from "@shared/math-chart";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/language-context";
 import { computeMathChart } from "@/lib/math-chart-runtime";
@@ -85,44 +85,17 @@ function pointInPlot(svg: SVGSVGElement, { clientX, clientY }: { clientX: number
 }
 
 export default function MathChart({ source }: { source: string }) {
-  const spec = useMemo(() => parseMathChartSpec(source), [source]);
+  const data = useMemo(() => {
+    const spec = parseMathChartSpec(source);
+    return spec && computeMathChart(spec);
+  }, [source]);
   const { t } = useLanguage();
-  if (!spec) return <ChartStatus>{t("mathChart.invalid")}</ChartStatus>;
-  if (spec.kind === "function" || spec.kind === "grouped-bar") {
-    return <ComputedChart key={source} spec={spec} />;
-  }
-  return <Chart key={source} data={spec} />;
+  if (!data) return <ChartStatus>{t("mathChart.invalid")}</ChartStatus>;
+  return <Chart key={source} data={data} />;
 }
 
 function ChartStatus({ children }: { children: ReactNode }) {
   return <div role="status" className="my-4 rounded-xl border border-border/70 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">{children}</div>;
-}
-
-function ComputedChart({ spec }: { spec: PythonMathChart }) {
-  const { t } = useLanguage();
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<Awaited<ReturnType<typeof computeMathChart>>>();
-
-  useEffect(() => {
-    let active = true;
-    void computeMathChart(spec).then(result => {
-      if (active) setResult(result);
-    });
-    return () => { active = false; };
-  }, [spec, attempt]);
-
-  if (!result) return <ChartStatus>{t("mathChart.loading")}</ChartStatus>;
-  if ("data" in result) return <Chart data={result.data} />;
-  if (result.error === "invalid") return <ChartStatus>{t("mathChart.invalid")}</ChartStatus>;
-  return (
-    <ChartStatus>
-      {t("mathChart.unavailable")}{" "}
-      <button type="button" className="rounded text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => {
-        setResult(undefined);
-        setAttempt(attempt => attempt + 1);
-      }}>{t("mathChart.retry")}</button>
-    </ChartStatus>
-  );
 }
 
 function Chart({ data }: { data: MathChartData }) {

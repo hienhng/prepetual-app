@@ -3,6 +3,7 @@ import { createRequire } from "module";
 
 import { ocrImageBuffer } from "./ocr.js";
 import { assessPdfText, buildPdfTextBlocks, type PdfTextBlock } from "./pdf-layout.js";
+import { markAnswerFormatting } from "./answer-formatting.js";
 
 export interface PdfExtractOptions {
   sparseTextThresholdChars?: number;
@@ -60,9 +61,68 @@ function normalizeText(text: string): string {
     .trim();
 }
 
-async function extractSelectableTextFromPage(page: any, pageNumber: number) {
+async function extractSelectableTextFromPage(page: any, pageNumber: number, mayHaveHighlight: boolean, renderOptions: Required<Pick<PdfRenderOptions, "renderScale" | "maxRenderPixels" | "format" | "jpegQuality">>) {
   const textContent = await page.getTextContent();
-  const blocks = buildPdfTextBlocks(textContent.items ?? [], pageNumber, page.getViewport({ scale: 1 }).width);
+  const annotations = await page.getAnnotations().catch(() => []);
+  const marks = annotations.flatMap((annotation: any) => {
+    if (annotation.subtype !== "Highlight" && annotation.subtype !== "Circle") return [];
+    if (!annotation.quadPoints?.length) return annotation.rect ? [annotation.rect] : [];
+    const rectangles = [];
+    for (let i = 0; i + 7 < annotation.quadPoints.length; i += 8) {
+      const [x1, y1, x2, y2, x3, y3, x4, y4] = annotation.quadPoints.slice(i, i + 8);
+      rectangles.push([Math.min(x1, x2, x3, x4), Math.min(y1, y2, y3, y4), Math.max(x1, x2, x3, x4), Math.max(y1, y2, y3, y4)]);
+    }
+    return rectangles;
+  });
+  let pixel: ((x: number, y: number) => boolean) | undefined;
+  if (mayHaveHighlight && textContent.items.some((item: any) => item.str?.trim())) {
+    try {
+      const rendered = await renderPdfPageToImageBuffer(page, renderOptions);
+      const { createCanvas, loadImage } = await loadCanvas();
+      const image = await loadImage(rendered);
+      const canvas = createCanvas(image.width, image.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+      const viewport = page.getViewport({ scale: clampRenderScale(page.getViewport({ scale: 1 }), renderOptions.renderScale, renderOptions.maxRenderPixels) });
+      pixel = (x, y) => {
+        const [px, py] = viewport.convertToViewportPoint(x, y).map(Math.floor);
+        if (px < 0 || py < 0 || px >= image.width || py >= image.height) return false;
+        const i = 4 * (py * image.width + px);
+        const colors = [pixels[i], pixels[i + 1], pixels[i + 2]];
+        return Math.max(...colors) >= 175 && Math.max(...colors) - Math.min(...colors) >= 45;
+      };
+    } catch {
+      // Selectable text, font data and annotations remain usable without raster marks.
+    }
+  }
+  const items = textContent.items.map((item: any) => {
+    if (!item.str?.trim() || !item.transform) return item;
+    const [, , , , x, y] = item.transform;
+    const width = Math.abs(item.width), height = Math.abs(item.height);
+    const center = y + height * 0.35;
+    const nearby = marks.filter(([, bottom, , top]: number[]) => center >= bottom && center <= top && top - bottom < height * 2.5);
+    const annotated = nearby.some(([left, , right]: number[]) => Math.min(right, x + width) - Math.max(left, x) >= width * 0.75);
+    const shaded = pixel && [0.1, 0.3, 0.5, 0.7, 0.9].filter(fraction =>
+      pixel(x + width * fraction, y + height * 0.12) || pixel(x + width * fraction, y + height * 0.72)).length >= 4;
+    const font = page.commonObjs.has(item.fontName) ? page.commonObjs.get(item.fontName) : undefined;
+    const bold = font?.bold || font?.black || /bold|demi|semibold|heavy/i.test(font?.name ?? "");
+    const delimiter = annotated || shaded ? "==" : bold ? "**" : undefined;
+    if (delimiter) return { ...item, formattedText: markAnswerFormatting(item.str, delimiter) };
+
+    // A PDF highlight or circle can cover just the letter within a single text run.
+    const label = /^([ \t]*\(?)([A-Ha-h])(?=[.):：]\s)/u.exec(item.str);
+    if (label) {
+      const letterCenter = x + height * (label[1].trim() ? 0.7 : 0.35);
+      const annotatedLabel = nearby.some(([left, , right]: number[]) => left <= letterCenter && letterCenter <= right);
+      const shadedLabel = pixel?.(letterCenter, y + height * 0.12) && pixel(letterCenter, y + height * 0.72);
+      if (annotatedLabel || shadedLabel) {
+        return { ...item, formattedText: `${label[1]}==${label[2]}==${item.str.slice(label[0].length)}` };
+      }
+    }
+    return item;
+  });
+  const blocks = buildPdfTextBlocks(items, pageNumber, page.getViewport({ scale: 1 }).width);
   return { text: normalizeText(blocks.map(block => block.text).join("\n")), blocks };
 }
 
@@ -140,6 +200,7 @@ export async function extractTextFromPDFWithOCR(buffer: Buffer, opts: PdfExtract
     // We disable font-face embedding and rely on PDF.js built-in fallbacks.
     disableFontFace: true,
     useSystemFonts: true,
+    fontExtraProperties: true,
   } as any);
 
   const doc = await loadingTask.promise;
@@ -157,15 +218,24 @@ export async function extractTextFromPDFWithOCR(buffer: Buffer, opts: PdfExtract
   try {
     for (let pageNumber = 1; pageNumber <= pagesToProcess; pageNumber++) {
       const page = await doc.getPage(pageNumber);
-      const { text: selectableText, blocks } = await extractSelectableTextFromPage(page, pageNumber);
       const viewport = page.getViewport({ scale: 1 });
-      const operators = performOcr ? await page.getOperatorList() : { fnArray: [] };
+      const operators = await page.getOperatorList();
+      const renderOptions = { renderScale, maxRenderPixels, format: "png" as const, jpegQuality: 80 };
+      const mayHaveHighlight = operators.fnArray.some((op, index) => {
+        if (op !== pdfjs.OPS.setFillRGBColor) return false;
+        const hex = operators.argsArray[index]?.[0];
+        if (typeof hex !== "string" || !/^#[\da-f]{6}$/iu.test(hex)) return false;
+        const colors = [1, 3, 5].map(start => parseInt(hex.slice(start, start + 2), 16));
+        return Math.max(...colors) >= 175 && Math.max(...colors) - Math.min(...colors) >= 45;
+      });
+      const { text: selectableText, blocks } = await extractSelectableTextFromPage(page, pageNumber, mayHaveHighlight, renderOptions);
       const imageOps = [pdfjs.OPS.paintImageXObject, pdfjs.OPS.paintInlineImageXObject, pdfjs.OPS.paintImageMaskXObject, pdfjs.OPS.paintImageXObjectRepeat];
       const reasons = assessPdfText(selectableText, operators.fnArray.some((op: number) => imageOps.includes(op)), blocks, viewport.width * viewport.height, sparseTextThresholdChars);
       const pageResult: PdfExtractResult["pages"][number] = { pageNumber, blocks, ocrReasons: reasons, blank: false };
       pages.push(pageResult);
 
-      let pageText = selectableText;
+      const formattedText = normalizeText(blocks.map(block => block.formattedText ?? block.text).join("\n"));
+      let pageText = formattedText;
       if (performOcr && reasons.length) {
         try {
           const imageBuffer = await renderPdfPageToImageBuffer(page, {
@@ -180,7 +250,7 @@ export async function extractTextFromPDFWithOCR(buffer: Buffer, opts: PdfExtract
             ? await opts.transcribePage(`data:image/png;base64,${imageBuffer.toString("base64")}`)
             : await ocrImageBuffer(imageBuffer, { languages: "eng+vie" }));
           if (ocrText && opts.verifyTranscription) {
-            ocrText = normalizeText(await opts.verifyTranscription(`data:image/png;base64,${imageBuffer.toString("base64")}`, selectableText, ocrText));
+            ocrText = normalizeText(await opts.verifyTranscription(`data:image/png;base64,${imageBuffer.toString("base64")}`, formattedText, ocrText));
           }
           if (ocrText) {
             pageResult.transcription = ocrText;
@@ -196,7 +266,7 @@ export async function extractTextFromPDFWithOCR(buffer: Buffer, opts: PdfExtract
             throw new Error(`Could not read PDF page ${pageNumber}. Please provide a readable copy or remove it if it is blank; no partial document was imported.`);
           }
           // Rendering/OCR is best-effort; keep selectable text (if any) and continue.
-          pageText = selectableText;
+          pageText = formattedText;
         }
       }
 

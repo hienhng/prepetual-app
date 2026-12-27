@@ -4,6 +4,7 @@ import { Link, useLocation, useParams } from "wouter";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, ClipboardList, ListChecks, ListCollapse, MessageSquare, Minus, PanelLeft, PencilLine, Plus, RotateCcw, SlidersHorizontal, ToggleLeft } from "lucide-react";
 import { ChatResponseActions } from "@/components/chat-response-actions";
 import CreateChatComposer, { ChatAttachmentPreview } from "@/components/create-chat-composer";
+import NewChatPrompt from "@/components/new-chat-prompt";
 import { QuizLanguageSelect } from "@/components/quiz-language-select";
 import { Button } from "@/components/ui/button";
 import AskPipIcon from "@/components/ui/ask-pip-icon";
@@ -22,7 +23,7 @@ import {
 } from "@/lib/create-chat";
 import { useLanguage } from "@/lib/language-context";
 import { localizeProgressMessage } from "@/lib/localized-progress";
-import { CREATE_CHAT_HYDROGEN_MODEL } from "@shared/create-chat";
+import type { CreateChatLecture } from "@shared/create-chat";
 import { DEFAULT_QUIZ_QUESTION_COUNT, MAX_QUIZ_QUESTION_COUNT, MIN_QUIZ_QUESTION_COUNT, type QuestionType } from "@shared/schema";
 import "./create-chat.css";
 
@@ -82,8 +83,6 @@ function ConversationSettings({ settings, onChange }: {
 }) {
   const { t } = useLanguage();
   const quizDefaultsId = useId();
-  const textModelId = useId();
-  const textModel = settings?.textModel ?? "default";
   const automaticCount = settings?.questionCount === undefined;
   const questionCount = settings?.questionCount ?? DEFAULT_QUIZ_QUESTION_COUNT;
   const questionTypes = settings?.questionTypes ?? [];
@@ -175,25 +174,7 @@ function ConversationSettings({ settings, onChange }: {
           </fieldset>
         </div>
       </section>
-      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <div className="space-y-2">
-          <Label htmlFor={textModelId}>{t("createChat.textModel")}</Label>
-          <select
-            id={textModelId}
-            value={textModel}
-            onChange={event => onChange({ textModel: event.target.value === CREATE_CHAT_HYDROGEN_MODEL ? CREATE_CHAT_HYDROGEN_MODEL : "default" })}
-            aria-describedby={textModel === CREATE_CHAT_HYDROGEN_MODEL ? `${textModelId}-hint` : undefined}
-            className="flex h-10 w-full rounded-xl border border-input bg-background px-3 text-sm"
-          >
-            <option value="default">{t("createChat.textModelDefault")}</option>
-            <option value={CREATE_CHAT_HYDROGEN_MODEL}>{t("createChat.textModelHydrogen")}</option>
-          </select>
-          {textModel === CREATE_CHAT_HYDROGEN_MODEL && (
-            <p id={`${textModelId}-hint`} className="text-sm text-muted-foreground">{t("createChat.textModelHydrogenHint")}</p>
-          )}
-        </div>
-        <QuizLanguageSelect value={settings?.outputLanguage ?? "auto"} onChange={outputLanguage => onChange({ outputLanguage })} />
-      </div>
+      <QuizLanguageSelect value={settings?.outputLanguage ?? "auto"} onChange={outputLanguage => onChange({ outputLanguage })} />
     </div>
   );
 }
@@ -248,18 +229,53 @@ function copyAnswerWithMath(event: ClipboardEvent<HTMLDivElement>) {
   }
 }
 
-function AssistantReply({ response, canRetry, busy, onRetry, onResume }: {
+function ChatLecture({ lecture }: { lecture: CreateChatLecture }) {
+  const { t } = useLanguage();
+  const [slideIndex, setSlideIndex] = useState(0);
+  const titleId = useId();
+  const { slides } = lecture;
+  const slide = slides[slideIndex];
+
+  return (
+    <section aria-labelledby={titleId} className="w-full max-w-2xl rounded-2xl border border-primary/20 bg-card" data-testid="chat-lecture">
+      <header className="rounded-t-2xl border-b border-primary/15 bg-primary/[0.06] px-4 py-3 sm:px-6">
+        <h2 id={titleId} className="break-words text-base font-semibold">{lecture.title}</h2>
+      </header>
+      <div className="space-y-3 px-4 py-5 sm:px-6">
+        <h3 className="break-words text-lg font-semibold sm:text-xl">{slide.title}</h3>
+        <div onCopy={copyAnswerWithMath}>
+          <Suspense fallback={<p className="whitespace-pre-wrap break-words">{slide.content}</p>}>
+            <TypedMarkdownText content={slide.content} animate={false} className="break-words" charts />
+          </Suspense>
+        </div>
+      </div>
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5 sm:px-5">
+        <Button type="button" variant="ghost" size="sm" className="gap-1.5 px-2 sm:px-3" disabled={slideIndex === 0} onClick={() => setSlideIndex(index => index - 1)}>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          {t("common.back")}
+        </Button>
+        <span role="status" className="text-center text-xs tabular-nums text-muted-foreground">
+          {t("study.slideLabel", { current: slideIndex + 1, total: slides.length })}
+          <span className="sr-only">. {slide.title}</span>
+        </span>
+        <Button type="button" variant="ghost" size="sm" className="gap-1.5 px-2 sm:px-3" disabled={slideIndex === slides.length - 1} onClick={() => setSlideIndex(index => index + 1)}>
+          {t("common.next")}
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </footer>
+    </section>
+  );
+}
+
+function AssistantReply({ response, preview, canRetry, busy, onRetry, onResume }: {
   response: Exclude<ChatResponse, { type: "generating" }>;
+  preview?: string;
   canRetry: boolean;
   busy: boolean;
   onRetry: () => void;
   onResume: () => void;
 }) {
   const { t } = useLanguage();
-  const waitingForReply = response.type === "queued" || response.type === "replying";
-  const [animateReply, setAnimateReply] = useState(waitingForReply);
-  if (waitingForReply && !animateReply) setAnimateReply(true);
-
   const replyStatus = (
     <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
       <TypingBlocks />
@@ -267,10 +283,22 @@ function AssistantReply({ response, canRetry, busy, onRetry, onResume }: {
     </p>
   );
 
+  if (preview) {
+    return (
+      <div aria-busy="true">
+        <Suspense fallback={<p className="whitespace-pre-wrap break-words">{preview}</p>}>
+          <TypedMarkdownText content={preview} animate={false} className="break-words" />
+        </Suspense>
+      </div>
+    );
+  }
+
   switch (response.type) {
+    case "lecture":
+      return <ChatLecture lecture={response} />;
     case "reply":
       return (
-        <Suspense fallback={animateReply ? replyStatus : <p className="whitespace-pre-wrap break-words">{response.content}</p>}>
+        <Suspense fallback={<p className="whitespace-pre-wrap break-words">{response.content}</p>}>
           {response.verificationSummary && (
             <details className="group text-muted-foreground">
               <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
@@ -283,7 +311,7 @@ function AssistantReply({ response, canRetry, busy, onRetry, onResume }: {
             </details>
           )}
           <div onCopy={copyAnswerWithMath}>
-            <TypedMarkdownText content={response.content} animate={animateReply} className="break-words" charts />
+            <TypedMarkdownText content={response.content} animate={false} className="break-words" charts />
           </div>
         </Suspense>
       );
@@ -351,6 +379,7 @@ function Conversation({ userId, id }: { userId: string; id: string }) {
   const { t } = useLanguage();
   const [, setLocation] = useLocation();
   const isNewChat = id === "new";
+  const ChatControls = isNewChat ? "div" : "header";
   const key = useMemo(() => createChatKey(userId, id), [userId, id]);
   const { data: chat } = useQuery({ queryKey: key, queryFn: () => readCreateChat(key), enabled: !isNewChat });
   const { data: chats = [] } = useQuery({ queryKey: createChatHistoryKey(userId), queryFn: () => listCreateChats(userId) });
@@ -416,7 +445,7 @@ function Conversation({ userId, id }: { userId: string; id: string }) {
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-col" aria-label={t("chatbot.chatLabel")}>
-        <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-border/70 px-3 py-2 sm:px-5 md:px-6">
+        <ChatControls className={`flex min-h-16 shrink-0 items-center gap-2 px-3 py-2 sm:px-5 md:px-6 ${isNewChat ? "" : "border-b border-border/70"}`}>
           <Sheet>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="shrink-0 rounded-xl lg:hidden" aria-label={t("createChat.history")}>
@@ -431,17 +460,20 @@ function Conversation({ userId, id }: { userId: string; id: string }) {
               <ChatHistory chats={chats} activeId={id} drawer />
             </SheetContent>
           </Sheet>
-          <h1 className="flex min-w-0 flex-1 items-center gap-2.5 text-lg font-semibold tracking-tight">
-            <AskPipIcon size={34} className="shrink-0" aria-hidden="true" />
-            <span className="truncate">{t("createChat.title")}</span>
-          </h1>
-          <Button asChild variant="ghost" size="icon" className="shrink-0 rounded-xl lg:hidden">
-            <Link href="/chat/new" aria-label={t("createChat.newChat")}><Plus className="h-5 w-5" aria-hidden="true" /></Link>
-          </Button>
+          {!isNewChat && (
+            <>
+              <h1 className="flex min-w-0 flex-1 items-center gap-2.5 text-lg font-semibold tracking-tight">
+                <span className="truncate">{t("createChat.title")}</span>
+              </h1>
+              <Button asChild variant="ghost" size="icon" className="shrink-0 rounded-xl lg:hidden">
+                <Link href="/chat/new" aria-label={t("createChat.newChat")}><Plus className="h-5 w-5" aria-hidden="true" /></Link>
+              </Button>
+            </>
+          )}
           {canCompose && (
             <Dialog>
               <DialogTrigger asChild>
-                <Button variant="ghost" className="h-10 shrink-0 gap-2 rounded-xl px-2.5 sm:px-3" aria-label={t("createChat.settings")}>
+                <Button variant="ghost" className="ml-auto h-10 shrink-0 gap-2 rounded-xl px-2.5 sm:px-3" aria-label={t("createChat.settings")}>
                   <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
                   <span className="hidden sm:inline">{t("createChat.settings")}</span>
                 </Button>
@@ -461,7 +493,7 @@ function Conversation({ userId, id }: { userId: string; id: string }) {
               </DialogContent>
             </Dialog>
           )}
-        </header>
+        </ChatControls>
         {/* Keep the hidden math accessibility markup inside the transcript's scroll area. */}
         <div
           ref={transcriptRef}
@@ -501,17 +533,25 @@ function Conversation({ userId, id }: { userId: string; id: string }) {
                 </div>
                 {response.type !== "generating" && (
                   <div className="chat-assistant-reply flex items-start gap-2.5 sm:gap-3">
-                    <AskPipIcon size={25} className="shrink-0" aria-hidden="true" />
-                    <div className="min-w-0 flex-1 space-y-2 pt-1">
-                      <p className="text-xs font-semibold">{t("createChat.title")}</p>
+                    <AskPipIcon
+                      size={40}
+                      variant={response.type === "queued" || response.type === "replying" ||
+                        response.type === "importing" || response.type === "resuming" || chat.regeneratingTurn === index
+                        ? "thinking"
+                        : !busy && index === turnCount - 1 ? "idle" : "blink"}
+                      className="shrink-0"
+                      alt={t("createChat.title")}
+                    />
+                    <div className="min-w-0 flex-1 space-y-2 pt-2">
                       <AssistantReply
                         response={response}
+                        preview={response.type === "replying" || chat.regeneratingTurn === index ? chat.replyPreview : undefined}
                         busy={busy}
                         canRetry={index === turnCount - 1}
                         onRetry={() => void respondInCreateChat(key)}
                         onResume={() => void resumeQuizInCreateChat(key, index)}
                       />
-                      {response.type === "reply" && (
+                      {response.type === "reply" && !(chat.regeneratingTurn === index && chat.replyPreview) && (
                         <ChatResponseActions
                           content={response.content}
                           busy={busy}
@@ -530,11 +570,15 @@ function Conversation({ userId, id }: { userId: string; id: string }) {
             ))}
           </div>
         </div>
-        {canCompose && (
-          <div className={isNewChat ? "flex min-h-0 flex-1 flex-col overflow-y-auto py-3" : "shrink-0"}>
-            <div className={isNewChat ? "my-auto" : undefined}>
-              <CreateChatComposer input={input} onInputChange={setInput} placeholder={t("createChat.placeholder")} busy={busy} onSubmit={send} />
+        {isNewChat ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-3">
+            <div className="my-auto">
+              <NewChatPrompt input={input} onInputChange={setInput} busy={busy} onSubmit={send} />
             </div>
+          </div>
+        ) : canCompose && (
+          <div className="shrink-0">
+            <CreateChatComposer input={input} onInputChange={setInput} placeholder={t("createChat.placeholder")} busy={busy} onSubmit={send} />
           </div>
         )}
       </section>

@@ -17,10 +17,13 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  headers?: HeadersInit,
 ): Promise<Response> {
+  const requestHeaders = new Headers(headers);
+  if (data) requestHeaders.set("Content-Type", "application/json");
   const res = await fetch(url, {
     method,
-    headers: data ? { "Content-Type": "application/json" } : {},
+    headers: requestHeaders,
     body: data ? JSON.stringify(data) : undefined,
     credentials: "include",
   });

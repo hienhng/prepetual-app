@@ -1,4 +1,4 @@
-export const MAX_CHAT_MESSAGE_CHARS = 2_000;
+export const MAX_CHAT_MESSAGE_CHARS = 800;
 export const MAX_CHAT_HISTORY_CHARS = 4_000;
 export const MAX_CHAT_HISTORY_MESSAGES = 20;
 export const MAX_CREATE_CHAT_MATERIAL_CHARS = 8_000;

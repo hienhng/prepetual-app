@@ -1,6 +1,7 @@
 type QuizAccessRecord = {
   userId: string | null;
   isPublic: number | null;
+  isLinkShared?: boolean;
 };
 
 type QuizResultAccessRecord = {
@@ -11,7 +12,7 @@ export function canReadQuiz(
   quiz: QuizAccessRecord,
   requesterId?: string | null,
 ): boolean {
-  return quiz.isPublic === 1 || Boolean(requesterId && quiz.userId === requesterId);
+  return quiz.isPublic === 1 || quiz.isLinkShared === true || canManageQuiz(quiz, requesterId);
 }
 
 export function canManageQuiz(

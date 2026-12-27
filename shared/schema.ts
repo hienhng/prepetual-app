@@ -91,6 +91,7 @@ export const questionSchema = z.object({
   // Grouped true/false statements use selection, including zero or one true statement.
   selectionMode: z.literal("truth_statements").optional(),
   explanation: z.string().optional(),
+  sourceMarkedAnswer: z.string().optional(),
   wrongAnswerExplanations: z.record(z.string(), z.string()).optional(),
   feedbackVerification: z.object({ version: z.union([z.literal(1), z.literal(2)]), signature: z.string() }).optional(),
   imageUrl: z.string().optional(),
@@ -214,6 +215,7 @@ export const quizzes = pgTable("quizzes", {
   category: text("category").default("Others/General"),
   generationMode: text("generation_mode").$type<"generate" | "import" | "review">(),
   isPublic: integer("is_public").default(0),
+  isLinkShared: boolean("is_link_shared").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   uniqueIndex("quizzes_rag_source_idx").on(table.ragSourceId),
@@ -221,6 +223,7 @@ export const quizzes = pgTable("quizzes", {
 
 export const insertQuizSchema = createInsertSchema(quizzes).omit({
   id: true,
+  isLinkShared: true,
   createdAt: true,
 });
 
