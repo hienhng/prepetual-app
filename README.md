@@ -20,6 +20,7 @@
     <a href="#run-locally">Get started</a> &middot;
     <a href="#configuration-reference">Configuration</a> &middot;
     <a href="#commands">Commands</a> &middot;
+    <a href="CHANGELOG.md">Changelog</a> &middot;
     <a href="#contributing">Contribute</a>
   </p>
 
@@ -294,6 +295,8 @@ The Capacitor configuration currently points to a development server on a local 
 ---
 
 ## Contributing
+
+Include a short entry in the [changelog](CHANGELOG.md) for notable changes to features, behavior, setup, or deployment. Put it under the current month and describe what changed for learners or maintainers.
 
 Keep changes focused and follow the surrounding TypeScript and React conventions. Run `npm run check` and the tests relevant to your changes. For UI or build changes, also run `npm run build`. Include configuration or schema changes in your pull request description.
 
