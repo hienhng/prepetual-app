@@ -338,6 +338,7 @@ const dictionaries: Record<AppLanguage, Record<string, DictionaryValue>> = {
     footer: {
       about: "About",
       blog: "Blog",
+      changelog: "Changelog",
       faq: "FAQ",
       contact: "Contact",
       privacy: "Privacy Policy",
@@ -1733,6 +1734,7 @@ const dictionaries: Record<AppLanguage, Record<string, DictionaryValue>> = {
     footer: {
       about: "Giới thiệu",
       blog: "Blog",
+      changelog: "Nhật ký cập nhật",
       faq: "Câu hỏi thường gặp",
       contact: "Liên hệ",
       privacy: "Chính sách riêng tư",

@@ -19,6 +19,7 @@ import {
   PanelLeftOpen,
   Compass,
   HelpCircle,
+  Newspaper,
   Settings,
   Folders,
   ChartLine,
@@ -494,6 +495,12 @@ export function AppSidebar() {
                 <Link href="/help" onClick={(e) => handleNavClick(e, "/help")} data-testid="sidebar-help">
                   <HelpCircle className="h-4 w-4 mr-2" />
                   {t("sidebar.helpCenter")}
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/changelog" onClick={(e) => handleNavClick(e, "/changelog")} data-testid="sidebar-changelog">
+                  <Newspaper className="h-4 w-4 mr-2" />
+                  {t("footer.changelog")}
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>

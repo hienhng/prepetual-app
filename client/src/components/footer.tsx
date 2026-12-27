@@ -28,6 +28,9 @@ export function Footer() {
             <Link href="/blog" className="text-sm text-muted-foreground hover:text-foreground transition-colors" data-testid="link-footer-blog">
               {t("footer.blog")}
             </Link>
+            <Link href="/changelog" className="text-sm text-muted-foreground hover:text-foreground transition-colors" data-testid="link-footer-changelog">
+              {t("footer.changelog")}
+            </Link>
             <Link href="/faq" className="text-sm text-muted-foreground hover:text-foreground transition-colors" data-testid="link-footer-faq">
               {t("footer.faq")}
             </Link>

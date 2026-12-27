@@ -52,6 +52,7 @@ const PrivacyPolicy = lazy(() => import("@/pages/privacy"));
 const About = lazy(() => import("@/pages/about"));
 const Contact = lazy(() => import("@/pages/contact"));
 const FAQ = lazy(() => import("@/pages/faq"));
+const Changelog = lazy(() => import("@/pages/changelog"));
 const HelpCenter = lazy(() => import("@/pages/help-center"));
 const RevisionSummary = lazy(() => import("@/pages/revision-summary"));
 const Settings = lazy(() => import("@/pages/settings"));
@@ -124,6 +125,7 @@ function AuthenticatedRouter() {
       <Route path="/about" component={About} />
       <Route path="/contact" component={Contact} />
       <Route path="/faq" component={FAQ} />
+      <Route path="/changelog" component={Changelog} />
       <Route path="/help" component={HelpCenter} />
       <Route component={NotFound} />
     </Switch>
@@ -145,6 +147,7 @@ function PublicRouter() {
       <Route path="/about" component={About} />
       <Route path="/contact" component={Contact} />
       <Route path="/faq" component={FAQ} />
+      <Route path="/changelog" component={Changelog} />
       <Route path="/help" component={HelpCenter} />
       <Route path="/share/:id" component={Share} />
       {/* Guest-accessible quiz experience (from shared links) */}
@@ -230,7 +233,7 @@ function PublicHeader() {
                     <Menu className="h-5 w-5" />
                   </Button>
                 </SheetTrigger>
-                <SheetContent side="right" className="w-[min(88vw,24rem)] sm:max-w-sm flex flex-col">
+                <SheetContent side="right" className="w-[min(88vw,24rem)] sm:max-w-sm flex flex-col overflow-y-auto">
                   <SheetHeader className="text-left">
                     <SheetTitle>{t("sidebar.menu")}</SheetTitle>
                     <SheetDescription>{t("footer.about")} · Prepetual</SheetDescription>
@@ -239,6 +242,7 @@ function PublicHeader() {
                     {[
                       ["/about", t("footer.about")],
                       ["/blog", t("footer.blog")],
+                      ["/changelog", t("footer.changelog")],
                       ["/faq", t("footer.faq")],
                       ["/help", t("common.helpCenter")],
                       ["/contact", t("footer.contact")],
@@ -295,6 +299,7 @@ function AuthenticatedHeader() {
       case "/progress": return t("routeTitles.progress");
       case "/in-progress": return t("routeTitles.inProgress");
       case "/about": return t("routeTitles.about");
+      case "/changelog": return t("footer.changelog");
       case "/contact": return t("routeTitles.contact");
       case "/terms": return t("routeTitles.terms");
       case "/privacy": return t("routeTitles.privacy");
@@ -316,7 +321,7 @@ function AuthenticatedHeader() {
               <Menu className="h-5 w-5" />
             </Button>
           </SheetTrigger>
-          <SheetContent side="right" className="w-[min(88vw,24rem)] sm:max-w-sm flex flex-col">
+          <SheetContent side="right" className="w-[min(88vw,24rem)] sm:max-w-sm flex flex-col overflow-y-auto">
             <SheetHeader className="text-left">
               <SheetTitle>{t("sidebar.menu")}</SheetTitle>
               <SheetDescription>{user?.username || user?.email || t("common.user")}</SheetDescription>
@@ -330,6 +335,7 @@ function AuthenticatedHeader() {
               {[
                 ["/about", t("footer.about")],
                 ["/blog", t("footer.blog")],
+                ["/changelog", t("footer.changelog")],
                 ["/faq", t("footer.faq")],
                 ["/help", t("common.helpCenter")],
                 ["/contact", t("footer.contact")],
@@ -368,10 +374,12 @@ function AuthenticatedHeader() {
 }
 
 
+const footerPages = ["/about", "/terms", "/privacy", "/contact", "/changelog"];
+
 function AuthenticatedLayout() {
   const { user } = useAuth();
   const [location, setLocation] = useLocation();
-  const showFooter = location === "/about" || location === "/terms" || location === "/privacy" || location === "/contact";
+  const showFooter = footerPages.includes(location);
   const isCreateChat = location.startsWith("/chat/");
   const hideSidebar = isCreateChat || location === "/quiz" || location === "/quiz-results" || location === "/revision-summary" || location === "/onboarding" || location === "/study";
 
@@ -426,7 +434,7 @@ function AuthenticatedLayout() {
 function PublicLayout() {
   const { isLoading } = useAuth();
   const [location] = useLocation();
-  const showFooter = location === "/about" || location === "/terms" || location === "/privacy" || location === "/contact";
+  const showFooter = footerPages.includes(location);
   const isAuthPage = location === "/auth";
   const hidePublicHeader = location === "/quiz" || location.startsWith("/share/");
 
